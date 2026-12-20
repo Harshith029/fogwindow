@@ -1,0 +1,8 @@
+node_modules/
+.aws-build/
+backend/public/
+*.zip
+.env
+.env.*
+.DS_Store
+Thumbs.db

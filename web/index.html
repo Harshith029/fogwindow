@@ -1,0 +1,274 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>FogWindow · Leave when the fog lifts</title>
+  <meta name="description" content="FogWindow checks the forecast fog on every stretch of your road at the hour you will reach it, then tells you when to set off. For office commutes and highway drives across North India.">
+  <meta name="theme-color" content="#05070b">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="FogWindow · Leave when the fog lifts">
+  <meta property="og:description" content="Checks the fog on every stretch of your road at the hour you reach it, and tells you when to leave.">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23120d03'/%3E%3Cg fill='%23ffb224'%3E%3Ccircle cx='10' cy='9' r='2.4'/%3E%3Ccircle cx='16' cy='9' r='2.4'/%3E%3Ccircle cx='22' cy='9' r='2.4'/%3E%3Ccircle cx='10' cy='16' r='2.4'/%3E%3Ccircle cx='16' cy='16' r='2.4'/%3E%3Ccircle cx='10' cy='23' r='2.4'/%3E%3C/g%3E%3C/svg%3E">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Doto:wght@500..900&family=Geist:wght@300..700&family=Geist+Mono:wght@400..600&display=swap">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
+  <link rel="stylesheet" href="styles.css?v=4">
+  <script defer src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+  <script defer src="config.js?v=4"></script>
+  <script type="module" src="app.js?v=4"></script>
+</head>
+<body>
+  <a class="skip" href="#planner">Skip to the planner</a>
+  <div class="fog" aria-hidden="true"><span></span><span></span><span></span></div>
+  <div class="grain" aria-hidden="true"></div>
+
+  <header class="nav">
+    <div class="wrap nav-in">
+      <a class="logo" href="./" aria-label="FogWindow home">
+        <svg class="logo-mark" viewBox="0 0 32 32" aria-hidden="true" focusable="false">
+          <rect width="32" height="32" rx="8" fill="#120d03" stroke="#ffb224" stroke-opacity=".35"/>
+          <g fill="#ffb224"><circle cx="10" cy="9" r="2.4"/><circle cx="16" cy="9" r="2.4"/><circle cx="22" cy="9" r="2.4"/><circle cx="10" cy="16" r="2.4"/><circle cx="16" cy="16" r="2.4"/><circle cx="10" cy="23" r="2.4"/></g>
+        </svg>
+        <span>FogWindow</span>
+      </a>
+      <nav class="nav-links" aria-label="Sections">
+        <a href="#nights">Real nights</a>
+        <a href="#how">How it works</a>
+        <a href="#aws">Built on AWS</a>
+        <a class="gh" href="https://github.com/Harshith029/fogwindow" rel="noopener">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="hero wrap" aria-labelledby="hero-title">
+      <div class="hero-copy">
+        <p class="kicker" data-enter="1"><span class="pulse" aria-hidden="true"></span>Winter fog planner · North India</p>
+        <h1 id="hero-title" data-enter="2">Leave when the fog lifts. <span class="dim">At the hour you reach it.</span></h1>
+        <p class="lede" data-enter="3">Fog drifts across the plains all night and into the morning. FogWindow reads the hourly forecast for every stretch of your route, drives each possible start time for you, and tells you when to set off with the least fog ahead.</p>
+        <ul class="proof" data-enter="4">
+          <li>IMD fog scale</li>
+          <li>Forecast every ~20 km</li>
+          <li>Free, no sign-up</li>
+        </ul>
+      </div>
+
+      <section id="planner" class="planner card" aria-labelledby="planner-title" data-enter="3">
+        <div class="sign" aria-hidden="true">
+          <div class="sign-bar"><span class="lamp"></span><span>Route advisory</span><span class="lamp"></span></div>
+          <p class="sign-text" id="sign-text">FOG AHEAD</p>
+        </div>
+        <h2 id="planner-title" class="sr-only">Plan your drive</h2>
+        <form id="plan-form" class="form" autocomplete="off">
+          <div class="route-row">
+            <label class="field">
+              <span>From</span>
+              <input class="input" id="from" name="from" required maxlength="80" value="Delhi" list="cities" spellcheck="false" autocapitalize="words">
+            </label>
+            <button type="button" id="swap" class="swap" aria-label="Swap start and destination">
+              <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M7 7h12m0 0-3.5-3.5M19 7l-3.5 3.5M17 17H5m0 0 3.5 3.5M5 17l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </button>
+            <label class="field">
+              <span>To</span>
+              <input class="input" id="to" name="to" required maxlength="80" value="Lucknow" list="cities" spellcheck="false" autocapitalize="words">
+            </label>
+          </div>
+          <div class="chips" id="presets" role="group" aria-label="Popular winter routes"></div>
+          <div class="when-row">
+            <label class="field">
+              <span>Leave</span>
+              <select class="input" id="day" name="day">
+                <option value="today">Today</option>
+                <option value="tomorrow" selected>Tomorrow</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>At (IST)</span>
+              <input class="input" id="leave" name="leave" type="time" value="05:00" required>
+            </label>
+            <label class="field">
+              <span>Flexible by</span>
+              <select class="input" id="flex" name="flex">
+                <option value="2">± 2 hours</option>
+                <option value="4">± 4 hours</option>
+                <option value="6" selected>± 6 hours</option>
+                <option value="8">± 8 hours</option>
+                <option value="12">± 12 hours</option>
+              </select>
+            </label>
+          </div>
+          <fieldset class="segmented">
+            <legend class="sr-only">Which forecast</legend>
+            <label><input type="radio" name="mode" value="live" checked><span>Live forecast<small>Next 2 days</small></span></label>
+            <label><input type="radio" name="mode" value="replay"><span>Replay 30 Dec 2025<small>A real foggy night</small></span></label>
+          </fieldset>
+          <button id="go" class="cta" type="submit">
+            <span>Find my fog window</span>
+            <svg class="arrow" viewBox="0 0 20 20" aria-hidden="true" focusable="false"><path d="M4 10h11m0 0-4.5-4.5M15 10l-4.5 4.5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
+          <p id="status" class="status" role="status" aria-live="polite"></p>
+        </form>
+        <datalist id="cities">
+          <option value="Delhi"><option value="Noida"><option value="Gurugram"><option value="Ghaziabad"><option value="Faridabad">
+          <option value="Agra"><option value="Lucknow"><option value="Kanpur"><option value="Varanasi"><option value="Prayagraj">
+          <option value="Chandigarh"><option value="Amritsar"><option value="Ludhiana"><option value="Jaipur"><option value="Patna">
+          <option value="Gorakhpur"><option value="Bareilly"><option value="Meerut"><option value="Panipat"><option value="Aligarh">
+        </datalist>
+        <noscript><p class="status is-error">FogWindow needs JavaScript to plan your drive.</p></noscript>
+      </section>
+    </section>
+
+    <section id="results" class="results wrap" hidden aria-label="Your fog plan">
+      <article id="verdict" class="verdict card" data-reveal aria-labelledby="verdict-title"></article>
+
+      <section class="card" data-reveal aria-labelledby="strip-title">
+        <header class="card-head">
+          <p class="eyebrow">Every start time</p>
+          <h2 id="strip-title">Fewer lit dots, less fog.</h2>
+          <p class="hint">Each column is a departure, 30 minutes apart. The taller and redder it is, the more fog you'd drive through. Tap one to see that drive.</p>
+        </header>
+        <div id="strip" class="strip" role="group" aria-label="Departure times"></div>
+        <p id="selected" class="selected"></p>
+      </section>
+
+      <div class="grid2">
+        <section class="card" data-reveal aria-labelledby="chart-title">
+          <header class="card-head">
+            <p class="eyebrow">Fog along your road</p>
+            <h2 id="chart-title">Distance across, time down.</h2>
+            <p class="hint">Lit dots are forecast fog. The lines are your drive moving through it: dashed red is your plan, green is the best window.</p>
+          </header>
+          <div class="chart-box"><canvas id="chart" role="img" aria-label="Fog along the route over time, with the planned and best drives"></canvas></div>
+          <div class="legend" id="legend"></div>
+        </section>
+        <section class="card" data-reveal aria-labelledby="map-title">
+          <header class="card-head">
+            <p class="eyebrow">On the map</p>
+            <h2 id="map-title">Your route at the selected time.</h2>
+            <p class="hint">Each stretch is coloured by the fog you'd meet there. Hover or tap a stretch for details.</p>
+          </header>
+          <div id="map" class="map"></div>
+          <ul id="notes" class="notes"></ul>
+        </section>
+      </div>
+    </section>
+
+    <section id="nights" class="section wrap" aria-labelledby="nights-title">
+      <header class="section-head" data-reveal>
+        <p class="eyebrow">Real nights, archived forecasts</p>
+        <h2 id="nights-title">Same road. Different hour. <span class="dim">Far less fog.</span></h2>
+        <p class="lead">These are FogWindow's answers on the morning of 30 December 2025, one of the foggiest of the winter. Tap one to replay it.</p>
+      </header>
+      <div class="nights">
+        <button type="button" class="night card" data-reveal data-replay data-from="Delhi" data-to="Lucknow" data-leave="05:00">
+          <span class="night-route">Delhi → Lucknow</span>
+          <span class="night-date">Highway drive · 30 Dec 2025</span>
+          <span class="night-row is-bad"><span class="night-time">5:00</span><span>253 km of dense fog</span></span>
+          <span class="night-row is-good"><span class="night-time">10:30</span><span>No fog at all</span></span>
+          <span class="night-cta">Replay this morning</span>
+        </button>
+        <button type="button" class="night card" data-reveal data-replay data-from="Noida" data-to="Gurugram" data-leave="07:00">
+          <span class="night-route">Noida → Gurugram</span>
+          <span class="night-date">Office commute · 30 Dec 2025</span>
+          <span class="night-row is-bad"><span class="night-time">7:00</span><span>All 38 km in dense fog</span></span>
+          <span class="night-row is-good"><span class="night-time">10:30</span><span>No dense fog</span></span>
+          <span class="night-cta">Replay this morning</span>
+        </button>
+        <button type="button" class="night card" data-reveal data-replay data-from="Delhi" data-to="Agra" data-leave="06:00">
+          <span class="night-route">Delhi → Agra</span>
+          <span class="night-date">Expressway · 30 Dec 2025</span>
+          <span class="night-row is-bad"><span class="night-time">6:00</span><span>204 km of dense fog</span></span>
+          <span class="night-row is-good"><span class="night-time">10:30</span><span>No fog at all</span></span>
+          <span class="night-cta">Replay this morning</span>
+        </button>
+      </div>
+    </section>
+
+    <section id="how" class="section wrap" aria-labelledby="how-title">
+      <header class="section-head" data-reveal>
+        <p class="eyebrow">How it works</p>
+        <h2 id="how-title">Fog moves. <span class="dim">So can your start time.</span></h2>
+      </header>
+      <ol class="steps">
+        <li class="step card" data-reveal>
+          <span class="step-num" aria-hidden="true">01</span>
+          <h3>Map the road</h3>
+          <p>Your real driving route from OpenStreetMap, with a checkpoint every 10 to 30 km.</p>
+        </li>
+        <li class="step card" data-reveal>
+          <span class="step-num" aria-hidden="true">02</span>
+          <h3>Read the fog</h3>
+          <p>Hourly visibility, humidity and wind at every checkpoint from Open-Meteo, graded on the India Meteorological Department's fog scale.</p>
+        </li>
+        <li class="step card" data-reveal>
+          <span class="step-num" aria-hidden="true">03</span>
+          <h3>Drive every start time</h3>
+          <p>Each departure in your window, every 30 minutes, slowing down in fog the way traffic really does. The one that meets the least fog wins.</p>
+        </li>
+      </ol>
+    </section>
+
+    <section id="aws" class="section wrap" aria-labelledby="aws-title">
+      <header class="section-head" data-reveal>
+        <p class="eyebrow">Built on AWS</p>
+        <h2 id="aws-title">Serverless end to end. <span class="dim">Scales to zero when the roads are quiet.</span></h2>
+      </header>
+      <ol class="flow">
+        <li class="node card" data-reveal>
+          <span class="node-k">Request</span>
+          <strong>Your phone</strong>
+          <p>One page, no app to install. Plans are links you can send on WhatsApp.</p>
+          <span class="wire" aria-hidden="true"></span>
+        </li>
+        <li class="node card is-aws" data-reveal>
+          <span class="node-k">Edge</span>
+          <strong>Amazon API Gateway</strong>
+          <p>HTTP API with throttling at 10 requests a second and CORS.</p>
+          <span class="wire" aria-hidden="true"></span>
+        </li>
+        <li class="node card is-aws" data-reveal>
+          <span class="node-k">Compute</span>
+          <strong>AWS Lambda</strong>
+          <p>Node.js 22 on Graviton (arm64). Fetches the route and forecasts, simulates every departure.</p>
+          <span class="wire" aria-hidden="true"></span>
+        </li>
+        <li class="node card is-aws" data-reveal>
+          <span class="node-k">Cache</span>
+          <strong>Amazon DynamoDB</strong>
+          <p>Read-through cache for places, routes and forecasts, expired by TTL. Cached plans answer in under half a second.</p>
+        </li>
+      </ol>
+      <ul class="facts" data-reveal>
+        <li>AWS CloudFormation (SAM) · one-command deploy</li>
+        <li>Open-Meteo forecasts and archive</li>
+        <li>OSRM road routing</li>
+        <li>OpenStreetMap map data</li>
+      </ul>
+    </section>
+
+    <section id="tips" class="section wrap" aria-labelledby="tips-title">
+      <header class="section-head" data-reveal>
+        <p class="eyebrow">If you can't avoid it</p>
+        <h2 id="tips-title">Driving in fog, <span class="dim">the safe way.</span></h2>
+      </header>
+      <ul class="tips">
+        <li class="tip card" data-reveal><span class="tip-num" aria-hidden="true">01</span><strong>Low beams, never high.</strong> Fog reflects high beams back into your eyes. Use low beams and fog lamps.</li>
+        <li class="tip card" data-reveal><span class="tip-num" aria-hidden="true">02</span><strong>Slow to your sight line.</strong> Drive at a speed where you can stop within the distance you can see.</li>
+        <li class="tip card" data-reveal><span class="tip-num" aria-hidden="true">03</span><strong>Follow the left edge line,</strong> not the tail lights ahead, and keep a long gap.</li>
+        <li class="tip card" data-reveal><span class="tip-num" aria-hidden="true">04</span><strong>Never stop on the carriageway.</strong> Pull well off the road before you switch on hazard lights.</li>
+        <li class="tip card" data-reveal><span class="tip-num" aria-hidden="true">05</span><strong>Keep the glass clear.</strong> Run the demister, and open a window a little at junctions to hear traffic.</li>
+      </ul>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="wrap footer-in">
+      <p class="footer-warn">Forecasts can be wrong and fog can form fast. Always drive to the conditions you can see.</p>
+      <p>Weather: <a href="https://open-meteo.com/" rel="noopener">Open-Meteo.com</a> (CC BY 4.0) · Roads: <a href="https://project-osrm.org/" rel="noopener">OSRM</a> · Map data © <a href="https://www.openstreetmap.org/copyright" rel="noopener">OpenStreetMap</a> contributors · Type: Doto and Geist</p>
+      <p>Built for WeMakeDevs × AWS Winter Hacks 2026 · Runs on AWS Lambda, Amazon API Gateway and Amazon DynamoDB</p>
+    </div>
+  </footer>
+</body>
+</html>

@@ -1,0 +1,13 @@
+{
+  "name": "fogwindow-api",
+  "version": "1.0.0",
+  "private": true,
+  "description": "FogWindow API: route-aware fog departure planner, runs on AWS Lambda",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "node --test test/"
+  }
+}
