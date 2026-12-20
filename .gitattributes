@@ -1,0 +1,4 @@
+# LF everywhere, on every OS: a CRLF deploy.sh breaks bash ("set: pipefail\r: invalid option").
+* text=auto eol=lf
+*.jpg binary
+*.png binary

@@ -11,9 +11,11 @@ FogWindow tells drivers in North India's winter fog belt when to set off so they
 
 ---
 
-| The verdict | The fog chart: your drive through the fog banks |
+![FogWindow home: the headline "Leave when the fog lifts. At the hour you reach it." beside the trip planner, whose LED road sign reads LEAVE 10:30 AM](docs/screenshot-hero.jpg)
+
+| The verdict | Every start time, as an LED bar graph |
 |---|---|
-| ![FogWindow verdict: leave at 10:30 am instead of 5:00 am, dense fog drops from 253 km to 0 km](docs/screenshot-verdict.jpg) | ![Time-and-distance fog chart with the 5 AM drive cutting through fog and the 10:30 AM drive passing under it](docs/screenshot-chart.jpg) |
+| ![FogWindow verdict: leave at 10:30 am instead of 5:00 am, dense fog drops from 253 km to 0 km](docs/screenshot-verdict.jpg) | ![A column per departure from 11 pm to 11 am: red columns full of fog early, the 5:00 plan outlined in red, the 10:30 best outlined in green](docs/screenshot-chart.jpg) |
 
 ## The problem
 
@@ -52,6 +54,19 @@ A rule of thumb can't see that fog lifts at different times in different distric
 | Delhi → Lucknow, 21 Dec 2026 (live, as of 20 Dec) | 5:00 AM: 40 km of fog | **8:30 AM:** 0 km of fog |
 | Amritsar → Delhi, 21 Dec 2026 (live, as of 20 Dec) | 5:00 AM: 58 km of fog, 19 km dense | **10:30 AM:** 0 km of fog |
 
+## Design
+
+The interface borrows from the thing drivers already trust in fog: the **amber LED sign over an Indian expressway**. The answer is lit in a dot-matrix face ([Doto](https://fonts.google.com/specimen/Doto)), the departure bars and the fog chart are drawn as grids of lamps, and the reading text is set in Geist and Geist Mono. Amber is the only accent colour; green always means *go* and red always means *your current plan*.
+
+Where things sit, and why:
+
+- **Answer first.** The planner sits beside the headline, above the fold, so a first-time visitor can act within seconds. The result opens with one big lit time ("10:30 AM"), and the reasons follow underneath: headline, then numbers, then the strip, chart and map (progressive disclosure).
+- **Fewer choices.** Eight one-tap route chips and three "real nights" mean nobody has to type to see the idea work. Each real night replays an archived forecast in one click.
+- **Show the loss you avoid.** "253 km less dense fog" counts up, and your original plan stays visible but struck through next to each number, so the gain reads at a glance.
+- **Honest waiting.** While a plan runs, the LED sign shows the real steps (finding the road, reading the fog, testing times) instead of a spinner.
+- **Easy to pass on.** Every result has a shareable link and a WhatsApp button, because trips in India are usually planned in a family or office group.
+- **Calm motion.** Fog drifts behind the page and thins as you scroll, and elements light up as they enter view. All motion turns off under *reduce motion*, and status changes are announced to screen readers.
+
 ## Built on AWS
 
 ```mermaid
@@ -73,6 +88,8 @@ flowchart LR
 | **Amazon CloudWatch Logs** | One structured JSON log line per plan: route length, options scored, cache hits, latency. |
 | **Amazon S3** | Private, public-access-blocked bucket for deployment artifacts. |
 
+**Security and reliability.** The page ships a strict Content Security Policy with no inline scripts or styles (every dynamic style goes through the CSSOM), plus HSTS, a permissions policy and `nosniff`. Static files are served only by flat name, so no path can leave the bundle. Every outside call has a timeout and one retry, and the budget fits inside the Lambda timeout with room for the cache. Errors come back as a JSON envelope: 400 with a readable message for bad input, 502 when a weather or road service is down, 500 for anything else, never with internals.
+
 ## How the fog maths works
 
 Fog levels follow the IMD visibility categories:
@@ -93,7 +110,7 @@ Fog levels follow the IMD visibility categories:
 ## Run it
 
 ```bash
-# Tests (Node.js 22+): 12 unit tests for the fog maths and input validation
+# Tests (Node.js 22+): 19 tests for the fog maths, input validation and the HTTP handler
 cd backend && npm test
 
 # Run the whole app locally against live data (no AWS account needed)
@@ -116,7 +133,14 @@ backend/src/fog.mjs       Pure fog maths (levels, sampling, trip simulation, ran
 backend/src/sources.mjs   Open-Meteo + OSRM clients, with timeouts and a fallback
 backend/src/cache.mjs     DynamoDB read-through cache with TTL
 backend/src/validate.mjs  Input validation with friendly errors
-web/                      The web app (plain HTML, CSS and JS, Leaflet map)
+backend/test/             Node test runner: fog maths, validation, handler (no network)
+web/index.html            The page: no inline code, so a strict CSP applies
+web/app.js                Planner flow, verdict, departure strip, sharing
+web/chart.js              Dot-matrix fog chart on a canvas, with the drive animation
+web/map.js                Route map (Leaflet), coloured by the fog on each stretch
+web/fx.js                 Motion: scroll reveals, pointer spotlight, count-up, LED sign
+web/dom.js                Shared formatters and a safe element builder (no innerHTML)
+web/styles.css            Design system: tokens, LED sign, layout, motion
 template.yaml             AWS infrastructure (CloudFormation + SAM transform)
 scripts/deploy.sh         One-command deploy
 ```
