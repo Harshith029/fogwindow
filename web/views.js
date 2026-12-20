@@ -2,11 +2,11 @@
  * Result views built from the plan model: the verdict, comparison cards, "why", the fog timeline
  * and the robustness checks. Every number reaches the page through text nodes.
  */
-import { LEVELS, clockParts, el, fmtDay, fmtDuration, fmtKm, fmtTime, fmtTimeOn, fmtTimeRange } from './dom.js?v=6';
+import { LEVELS, clockParts, el, fmtDay, fmtDuration, fmtKm, fmtTime, fmtTimeOn, fmtTimeRange } from './dom.js?v=7';
 import {
-  deadlineStatus, explainChoice, gapMessage, isNegligible, kmChange, longestDense, percentLess, placeName,
-  recommendedTrip, stabilityFor, tripAt,
-} from './model.js?v=6';
+  byDeadline, deadlineStatus, explainChoice, gapMessage, isNegligible, kmChange, longestDense, percentLess, placeName,
+  planOnTime, recommendedTrip, stabilityFor, tripAt,
+} from './model.js?v=7';
 
 export const UNKNOWN_STYLE = Object.freeze({ label: 'No forecast', color: '#8a93a6' });
 const levelLabel = (level) => (level == null ? UNKNOWN_STYLE.label : LEVELS[level]?.label ?? UNKNOWN_STYLE.label);
@@ -77,7 +77,7 @@ export function verdictModel(plan) {
     const early = tripAt(plan, plan.recommendations.earliestArrival);
     return {
       tone: 'late', label: 'Earliest arrival', at: early?.depart ?? null, sign: ['RUNNING LATE', 'red'],
-      headline: `No start time gets you to ${dest} by ${at(plan.deadline.arriveByTs)}.`,
+      headline: `No start time gets you to ${dest} ${byDeadline(plan.deadline, at)}.`,
       detail: early
         ? `The earliest arrival is ${at(early.arrive)}, leaving at ${at(early.depart)}: ${deadlineStatus(early, plan.deadline)}. Widen your window or move your deadline.`
         : 'Widen your window or move your deadline.',
@@ -92,7 +92,7 @@ export function verdictModel(plan) {
       gap, stats: tripStats(pick), saving: null,
     };
   }
-  if (pick.depart === p.depart || isNegligible(p, pick)) {
+  if (pick.depart === p.depart || (isNegligible(p, pick) && planOnTime(p, plan.deadline))) {
     const same = pick.depart === p.depart;
     const clean = Math.round(p.allFogKm) === 0;
     return {

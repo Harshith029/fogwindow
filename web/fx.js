@@ -1,5 +1,5 @@
 /** Motion: scroll reveals, a pointer spotlight on cards, count-up numbers and the LED sign. */
-import { el, prefersReducedMotion } from './dom.js?v=6';
+import { el, prefersReducedMotion } from './dom.js?v=7';
 
 const COUNT_MS = 1100;
 const SIGN_CYCLE_MS = 2800;

@@ -2,8 +2,8 @@
  * Departure simulator: the LED bar strip and a range slider over the same start times, kept in
  * sync. Moving either only re-uses data already in memory; nothing here touches the network.
  */
-import { el, fmtClock, fmtDuration, fmtKm, fmtTimeOn, fmtWhen } from './dom.js?v=6';
-import { deadlineStatus, recommendedTrip, tripAt } from './model.js?v=6';
+import { el, fmtClock, fmtDuration, fmtKm, fmtTimeOn, fmtWhen } from './dom.js?v=7';
+import { deadlineStatus, recommendedTrip, tripAt } from './model.js?v=7';
 
 /** Marks closer than this share of the track go on a second row so their labels don't collide. */
 const MARK_CROWD = 0.16;
@@ -182,6 +182,7 @@ export function createSimulator({ strip, range, marks, readout, reset, onPick })
       }
       const best = recommendedTrip(plan) ?? tripAt(plan, plan.recommendations.earliestArrival);
       reset.disabled = !best || best.depart === selected.depart;
+      reset.textContent = !best || recommendedTrip(plan) ? 'Reset to recommended' : 'Back to earliest arrival';
       renderReadout(selected);
     },
     /** Keeps the slider's "current" bar in view while dragging. */

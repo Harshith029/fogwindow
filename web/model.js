@@ -3,7 +3,7 @@
  * API's own numbers), picks the recommended departures and writes every comparison from the numbers.
  * Pure functions with no DOM access, so it can be checked in Node.
  */
-import { IST_OFFSET_SECONDS, fmtDate, fmtDuration, fmtKm, fmtTime, fmtTimeOn, fmtTimeRange, istDate } from './dom.js?v=6';
+import { IST_OFFSET_SECONDS, fmtDate, fmtDuration, fmtKm, fmtTime, fmtTimeOn, fmtTimeRange, istDate } from './dom.js?v=7';
 
 export const SHALLOW = 1;
 export const MODERATE = 2;
@@ -125,11 +125,15 @@ function deriveTrip(trip, ctx) {
     fogDelayMin: num(trip.fogDelayMin, Math.max(0, Math.round(durationMin - ctx.baseDurationMin))),
     stretches: Array.isArray(trip.stretches) ? trip.stretches : computeStretches(trip, ctx),
   };
-  if (ctx.deadline) {
+  if (ctx.deadline && derived.complete) {
     // Whole minutes, as the times are shown, so "arrive 2:45 pm" and "15 min spare" agree.
     const slack = Math.round(ctx.deadline.latestArrival / MINUTE) - Math.floor(trip.arrive / MINUTE);
     derived.slackMin = num(trip.slackMin, slack);
     derived.meetsDeadline = typeof trip.meetsDeadline === 'boolean' ? trip.meetsDeadline : derived.slackMin >= 0;
+  } else if (ctx.deadline) {
+    // A drive with a forecast gap has no trustworthy arrival, so it gets no deadline status at all.
+    derived.slackMin = null;
+    derived.meetsDeadline = null;
   }
   return derived;
 }
@@ -313,9 +317,24 @@ const denseVs = (p, pick, at) => {
   if (before === 0 && after === 0) return 'no dense fog forecast at either time';
   if (after === 0) return `no dense fog forecast, against ${fmtKm(p.denseKm)} at ${at(p.depart)}`;
   if (after < before) return `about ${percentLess(p.denseKm, pick.denseKm)}% less dense fog than ${at(p.depart)} (${fmtKm(pick.denseKm)} vs ${fmtKm(p.denseKm)})`;
-  if (after === before) return `the same ${fmtKm(pick.denseKm)} of dense fog as ${at(p.depart)}, but less fog overall`;
-  return `${fmtKm(pick.denseKm)} of dense fog, ${after - before} km more than ${at(p.depart)}, but less fog overall`;
+  // Only claim less fog overall when the any-fog total really fell by a whole km.
+  const overall = kmChange(p.allFogKm, pick.allFogKm).kind === 'down' ? ', but less fog overall' : '';
+  if (after === before) return `the same ${fmtKm(pick.denseKm)} of dense fog as ${at(p.depart)}${overall}`;
+  return `${fmtKm(pick.denseKm)} of dense fog, ${after - before} km more than ${at(p.depart)}${overall}`;
 };
+
+/** "by 3:00 pm", or "by 3:00 pm with your 30 min buffer": the time the on-time test really uses. */
+export function byDeadline(deadline, at) {
+  return `by ${at(deadline.arriveByTs)}${deadline.bufferMin ? ` with your ${deadline.bufferMin} min buffer` : ''}`;
+}
+
+/** Why a late drive misses: after the deadline itself, or only inside the buffer before it. */
+const missedWhen = (trip, deadline) => (deadline.bufferMin && trip.arrive <= deadline.arriveByTs
+  ? `inside your ${deadline.bufferMin} min buffer`
+  : 'after your deadline');
+
+/** A plan that would arrive late can't be "good enough", however little the fog changes. */
+export const planOnTime = (p, deadline) => !deadline || p.meetsDeadline !== false;
 
 const spareClause = (trip, deadline) => {
   if (!deadline) return '';
@@ -377,8 +396,8 @@ export function explainChoice(plan) {
   if (deadline && !pick) {
     const early = tripAt(plan, r.earliestArrival);
     const lead = early
-      ? `No start time in your window reaches ${dest} by ${at(deadline.arriveByTs)}. The earliest arrival is ${at(early.arrive)}, leaving at ${at(early.depart)}, which is ${deadlineStatus(early, deadline)}.`
-      : `No start time in your window reaches ${dest} by ${at(deadline.arriveByTs)}.`;
+      ? `No start time in your window reaches ${dest} ${byDeadline(deadline, at)}. The earliest arrival is ${at(early.arrive)}, leaving at ${at(early.depart)}, which is ${deadlineStatus(early, deadline)}.`
+      : `No start time in your window reaches ${dest} ${byDeadline(deadline, at)}.`;
     if (least && least.depart !== early?.depart) {
       facts.push(`Leaving at ${at(least.depart)} meets the least fog (${denseText(least)}) and arrives at ${at(least.arrive)}.`);
     }
@@ -391,21 +410,28 @@ export function explainChoice(plan) {
       remaining: remainingFog(pick),
     };
   }
-  const missed = deadline && least && least.depart !== pick.depart && !least.meetsDeadline
-    ? `Leaving at ${at(least.depart)} ${shown(least.denseKm) === 0 ? 'avoids dense fog entirely' : `meets the least fog (${denseText(least)})`} but arrives at ${at(least.arrive)}, after your deadline.`
+  const leastFog = (trip) => (shown(trip.denseKm) === 0 ? 'avoids dense fog entirely' : `meets the least fog (${denseText(trip)})`);
+  // A late plan that is itself the least-fog start is described once, in the "late" sentence below.
+  const leastIsLatePlan = least && least.depart === p.depart && !planOnTime(p, deadline);
+  const missed = deadline && least && least.depart !== pick.depart && !least.meetsDeadline && !leastIsLatePlan
+    ? `Leaving at ${at(least.depart)} ${leastFog(least)} but arrives at ${at(least.arrive)}, ${missedWhen(least, deadline)}.`
     : null;
   if (pick.depart === p.depart) {
-    const scope = deadline ? `start that reaches ${dest} by ${at(deadline.arriveByTs)}` : 'start in your window';
+    const scope = deadline ? `start that reaches ${dest} ${byDeadline(deadline, at)}` : 'start in your window';
     return { lead: `Your ${at(p.depart)} start is already the least foggy ${scope}.${missed ? ` ${missed}` : ''}`, facts, remaining: remainingFog(p) };
   }
-  if (isNegligible(p, pick)) {
+  if (isNegligible(p, pick) && planOnTime(p, deadline)) {
     return {
       lead: `Leaving at ${at(pick.depart)} instead of ${at(p.depart)} changes the fog on your route by less than 1 km, so leave when it suits you.`,
       facts: [...facts, ...factsFor(p, pick, plan, at)],
       remaining: remainingFog(p),
     };
   }
-  const lead = `Leave at ${at(pick.depart)} to reach ${dest} by ${at(pick.arrive)}: ${denseVs(p, pick, at)}${spareClause(pick, deadline)}.${missed ? ` ${missed}` : ''}`;
+  // When your own start would be late, that is the reason to move, so say it.
+  const late = planOnTime(p, deadline)
+    ? ''
+    : ` Your ${at(p.depart)} start ${leastIsLatePlan ? `${leastFog(p)} but arrives` : 'arrives'} at ${at(p.arrive)}, ${deadlineStatus(p, deadline)}.`;
+  const lead = `Leave at ${at(pick.depart)} to reach ${dest} by ${at(pick.arrive)}: ${denseVs(p, pick, at)}${spareClause(pick, deadline)}.${late}${missed ? ` ${missed}` : ''}`;
   return { lead, facts: [...facts, ...factsFor(p, pick, plan, at)], remaining: remainingFog(pick) };
 }
 
@@ -450,7 +476,7 @@ export function shareText(plan, trip, url) {
     lines.push(`Arrive by ${fmtDate(plan.deadline.arriveByTs)}, ${fmtTime(plan.deadline.arriveByTs)} IST${status ? `: ${status}` : ''}.`);
   }
   lines.push('Forecasts can be wrong; drive to the conditions you see.');
-  lines.push(url);
+  lines.push(`Open the plan: ${url}`);
   return lines.join('\n');
 }
 

@@ -2,11 +2,12 @@
  * Time–space fog chart drawn as an LED dot matrix: distance runs across, time runs down.
  * Lit dots are forecast fog, grey rings are hours with no forecast; the lines are drives through it.
  */
-import { IST_OFFSET_SECONDS, LEVELS, fmtClock, fmtShortDay, prefersReducedMotion } from './dom.js?v=6';
+import { IST_OFFSET_SECONDS, LEVELS, fmtClock, fmtShortDay, prefersReducedMotion } from './dom.js?v=7';
 
 export const TRIP_STYLES = Object.freeze({
   planned: Object.freeze({ color: '#ff5a5f', dash: [6, 5], width: 2.25, glow: 0, label: 'Your planned drive' }),
   best: Object.freeze({ color: '#3ddc97', dash: [], width: 3, glow: 12, label: 'Recommended start' }),
+  earliest: Object.freeze({ color: '#93a8ff', dash: [], width: 3, glow: 10, label: 'Earliest arrival' }),
   selected: Object.freeze({ color: '#ffb224', dash: [2, 5], width: 2.5, glow: 6, label: 'Selected departure' }),
 });
 
@@ -279,7 +280,9 @@ function paint(canvas, data, selected, { progress = 1, selectedOnly = false, hig
   const mainProgress = selectedOnly ? 1 : progress;
   const recommended = data.recommended ?? data.best;
   drawTrip(ctx, tripVertices(data.planned, data, geo), TRIP_STYLES.planned, mainProgress);
-  if (recommended) drawTrip(ctx, tripVertices(recommended, data, geo), TRIP_STYLES.best, mainProgress);
+  // When no start meets the deadline, the drive shown is the earliest arrival, not a recommendation.
+  const leadStyle = recommended?.meetsDeadline === false ? TRIP_STYLES.earliest : TRIP_STYLES.best;
+  if (recommended) drawTrip(ctx, tripVertices(recommended, data, geo), leadStyle, mainProgress);
   const isExtra = selected && selected.depart !== data.planned.depart && selected.depart !== recommended?.depart;
   if (isExtra) drawTrip(ctx, tripVertices(selected, data, geo), TRIP_STYLES.selected, progress);
   ctx.restore();

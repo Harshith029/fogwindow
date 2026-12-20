@@ -2,15 +2,15 @@
  * FogWindow web app: the planner form, the request lifecycle and the result page.
  * Plain ES modules, no build step. API data only ever reaches the page as text.
  */
-import { $, REPLAY_DATE, el, fmtDate, fmtTime, fmtTimeOn, prefersReducedMotion } from './dom.js?v=6';
-import { LedSign, countUp, initReveals, initSpotlight, reveal, whenVisible } from './fx.js?v=6';
-import { TRIP_STYLES, animateFogChart, drawFogChart, redrawFogChart, resetFogChartCache, stopFogChart } from './chart.js?v=6';
-import { createRouteMap } from './map.js?v=6';
-import { BUFFERS, normalizePlan, shareText } from './model.js?v=6';
-import { createSimulator } from './sim.js?v=6';
+import { $, REPLAY_DATE, el, fmtDate, fmtTime, fmtTimeOn, prefersReducedMotion } from './dom.js?v=7';
+import { LedSign, countUp, initReveals, initSpotlight, reveal, whenVisible } from './fx.js?v=7';
+import { TRIP_STYLES, animateFogChart, drawFogChart, redrawFogChart, resetFogChartCache, stopFogChart } from './chart.js?v=7';
+import { createRouteMap } from './map.js?v=7';
+import { BUFFERS, normalizePlan, shareText } from './model.js?v=7';
+import { createSimulator } from './sim.js?v=7';
 import {
   answerBlock, legendKeys, renderCompare, renderRobustness, renderTimeline, renderWhy, statsList, verdictModel,
-} from './views.js?v=6';
+} from './views.js?v=7';
 
 const API_BASE = String(window.FOGWINDOW_API || '').replace(/\/$/, '');
 const FORM_FIELDS = Object.freeze(['from', 'to', 'day', 'leave', 'flex', 'arriveBy', 'buffer']);

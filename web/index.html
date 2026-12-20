@@ -14,10 +14,10 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Doto:wght@500..900&family=Geist:wght@300..700&family=Geist+Mono:wght@400..600&display=swap">
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
-  <link rel="stylesheet" href="styles.css?v=6">
+  <link rel="stylesheet" href="styles.css?v=7">
   <script defer src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
   <script defer src="config.js?v=5"></script>
-  <script type="module" src="app.js?v=6"></script>
+  <script type="module" src="app.js?v=7"></script>
 </head>
 <body>
   <a class="skip" href="#planner">Skip to the planner</a>
@@ -175,7 +175,7 @@
               <div class="sim-marks" id="sim-marks" aria-hidden="true"></div>
             </div>
             <div class="sim-foot">
-              <p id="selected" class="selected"></p>
+              <p id="selected" class="selected" aria-live="polite"></p>
               <button type="button" id="sim-reset" class="btn btn-ghost btn-sm">Reset to recommended</button>
             </div>
           </div>
@@ -194,7 +194,7 @@
             <header class="card-head">
               <p class="eyebrow">Fog along your road</p>
               <h2 id="chart-title">Distance across, time down.</h2>
-              <p class="hint">Lit dots are forecast fog; grey rings are hours with no forecast. The lines are your drive moving through it: dashed red is your plan, green is the recommended start.</p>
+              <p class="hint">Lit dots are forecast fog; grey rings are hours with no forecast. The lines are your drive moving through it: dashed red is your plan, green the recommended start, and blue the earliest arrival when no start is on time.</p>
             </header>
             <div class="chart-box"><canvas id="chart" role="img" aria-label="Fog along the route over time, with the planned and recommended drives"></canvas></div>
             <div class="legend" id="legend"></div>
@@ -231,7 +231,7 @@
         <button type="button" class="night card" data-reveal data-replay data-from="Delhi" data-to="Lucknow" data-leave="05:00">
           <span class="night-route">Delhi → Lucknow</span>
           <span class="night-date">Highway drive · 30 Dec 2025</span>
-          <span class="night-row is-bad"><span class="night-time">5:00</span><span>253 km of dense fog</span></span>
+          <span class="night-row is-bad"><span class="night-time">5:00</span><span>254 km of dense fog</span></span>
           <span class="night-row is-good"><span class="night-time">10:30</span><span>No fog at all</span></span>
           <span class="night-cta">Replay this morning</span>
         </button>
@@ -239,7 +239,7 @@
           <span class="night-route">Noida → Gurugram</span>
           <span class="night-date">Office commute · 30 Dec 2025</span>
           <span class="night-row is-bad"><span class="night-time">7:00</span><span>All 38 km in dense fog</span></span>
-          <span class="night-row is-good"><span class="night-time">10:30</span><span>No dense fog</span></span>
+          <span class="night-row is-good"><span class="night-time">11:00</span><span>No fog at all</span></span>
           <span class="night-cta">Replay this morning</span>
         </button>
         <button type="button" class="night card" data-reveal data-replay data-from="Delhi" data-to="Agra" data-leave="06:00">
