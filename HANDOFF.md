@@ -27,15 +27,78 @@ _Last updated: 20 Dec 2026, ~23:15 IST. Submission closes **23:59 IST tonight**.
 
 ## Do these next, in order
 
-1. **Record the demo video** (under 3 minutes) with `docs/DEMO_SCRIPT.md`. Open the live URL, click "Replay this morning" on Delhi → Lucknow, scroll through the verdict, strip, chart and map, then show the Noida → Gurugram commute. Upload to YouTube (unlisted) or Google Drive (anyone with link).
+1. **Record the demo video** (under 3 minutes) with `docs/DEMO_SCRIPT.md`, or paste **Prompt 2** below into another Claude account to be walked through it. Open the live URL, click "Replay this morning" on Delhi → Lucknow, scroll through the verdict, strip, chart and map, then show the Noida → Gurugram commute. Upload to YouTube (unlisted) or Google Drive (anyone with link).
 2. **Submit** the form before 23:59 IST: repo link, the writeup from `docs/SUBMISSION.md`, the video link.
 3. **Student verification** on AWS Builder Center is mandatory (can be done after submitting).
 
 To redeploy after a change: `bash scripts/deploy.sh` (needs a live `aws login` session). It bundles every `web/*.html|css|js` file into the Lambda. Bump `?v=` in `web/index.html` when CSS or JS changes, so browsers drop the cached copy.
 
-## Prompt for another Claude account (copy-paste)
+## Prompt 1: read the folder and take over (copy-paste)
 
-> You are taking over a hackathon project in `C:\Users\harsh\OneDrive\Desktop\AWS` (FogWindow, Winter Hacks 2026, deadline 23:59 IST on 20 Dec 2026). It is deployed (https://ddb8k5861l.execute-api.ap-south-1.amazonaws.com) and pushed (https://github.com/Harshith029/fogwindow). Read `HANDOFF.md`, `README.md` and `docs/DEMO_SCRIPT.md` first. Your job: help the owner record and submit the demo video, and fix only real bugs they report. Before any change, run `cd backend && npm test` (19 tests) and check the page with `node scripts/dev-server.mjs` (http://127.0.0.1:8787). Keep the page free of inline scripts and `style=""` attributes (the CSP blocks them). Do not create AWS resources beyond `template.yaml`, and do not buy anything. Commit with conventional messages and keep `HANDOFF.md` updated.
+> You are taking over FogWindow, our Winter Hacks 2026 (WeMakeDevs × AWS) entry, in `C:\Users\harsh\OneDrive\Desktop\AWS`. Deadline: 23:59 IST on 20 Dec 2026. It is live at https://ddb8k5861l.execute-api.ap-south-1.amazonaws.com and pushed to https://github.com/Harshith029/fogwindow (branch `main`).
+>
+> **Read the folder before doing anything, in this order:**
+> 1. `HANDOFF.md`: status, what is left, review results
+> 2. `README.md`: the problem, how it works, design choices, AWS architecture, real results
+> 3. `docs/DEMO_SCRIPT.md` and `docs/SUBMISSION.md`: the video script and the writeup
+> 4. Backend, `backend/src/`:
+>    - `index.mjs`: routes, static files, security headers, error envelope
+>    - `plan.mjs`: orchestration
+>    - `fog.mjs`: fog maths
+>    - `sources.mjs`: Open-Meteo and OSRM clients
+>    - `cache.mjs`: DynamoDB cache
+>    - `validate.mjs`: input validation
+> 5. `backend/test/` (19 tests)
+> 6. Frontend, `web/`:
+>    - `index.html`, `styles.css`
+>    - `app.js`: planner flow
+>    - `dom.js`, `fx.js`
+>    - `chart.js`: canvas fog chart
+>    - `map.js`: Leaflet map
+> 7. `template.yaml` and `scripts/deploy.sh`
+>
+> **Rules:**
+> - Run `cd backend && npm test` before and after any change.
+> - Check the page with `node scripts/dev-server.mjs` (http://127.0.0.1:8787) at phone and desktop widths.
+> - Keep the page free of inline scripts and `style=""` attributes; the Content Security Policy blocks them.
+> - Bump `?v=` in `web/index.html` whenever CSS or JS changes.
+> - Deploy only with `bash scripts/deploy.sh`, on the existing `aws login` session.
+> - Never create AWS resources outside `template.yaml`, and never buy anything.
+> - Use conventional commits, and write what you did into `HANDOFF.md`.
+>
+> **Your job:** help the owner finish the video and the submission (Prompt 2 below), then fix only real bugs they report.
+
+## Prompt 2: make the demo video (copy-paste)
+
+> You are helping me make the demo video for FogWindow, our Winter Hacks 2026 (WeMakeDevs × AWS) entry. The submission form closes at 23:59 IST on 20 Dec 2026, and the video must be under 3 minutes.
+>
+> **First read the project folder** `C:\Users\harsh\OneDrive\Desktop\AWS`:
+> - `HANDOFF.md`: status and links
+> - `README.md`: what FogWindow does, its design, the AWS architecture and the real results
+> - `docs/DEMO_SCRIPT.md`: shot list and narration, timed to 2:45
+> - `docs/SUBMISSION.md`: the writeup
+>
+> Do not change code or redeploy unless I ask. Live app: https://ddb8k5861l.execute-api.ap-south-1.amazonaws.com. Repo: https://github.com/Harshith029/fogwindow.
+>
+> Then walk me through it:
+> 1. **Set up.**
+>    - Chrome at 100% zoom, window 1280×720 or larger, notifications off.
+>    - Turn the OS "reduce motion" setting off; it switches off the animations.
+>    - Tab 1: the live app.
+>    - Tab 2: the AWS Console on CloudFormation stack `fogwindow` (ap-south-1), then its Lambda function and DynamoDB table.
+>    - Keep the account ID, ARNs and keys off screen.
+> 2. **Record** with Windows Snipping Tool (Win+Shift+R, microphone on) or OBS Studio, at 1080p and 30 fps.
+> 3. **Follow `docs/DEMO_SCRIPT.md` shot by shot.** Every number I say must be on screen:
+>    - The Delhi → Lucknow replay shows "Leave at 10:30 am instead of 5:00 am" and 253 km less dense fog.
+>    - For Noida → Gurugram, use the "Real nights" card, which sets 7:00. Not the route chip.
+>    - For the live forecast, read the numbers as they appear; they change every hour.
+>    - The three replays are cached and answer in about 0.1 s.
+> 4. **Keep it under 3:00**, aiming for 2:45. If it runs long, trim the live-forecast part first.
+> 5. **Upload** to YouTube as Unlisted, or to Google Drive with "Anyone with the link".
+>    - Check the link plays in a private window.
+>    - Paste it into the submission form with the repo link and the writeup from `docs/SUBMISSION.md`.
+>
+> If you can drive a browser (for example Playwright), also record a silent, captioned walkthrough of the live app with the same shot list as a backup I can narrate over. Never invent results or show fake data.
 
 ## For the Codex review
 
