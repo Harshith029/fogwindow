@@ -1,6 +1,6 @@
 # HANDOFF: FogWindow (Winter Hacks 2026)
 
-_Last updated: 20 Dec 2026, ~23:15 IST. Submission closes **23:59 IST tonight**._
+_Last updated: 20 Dec 2026, ~23:30 IST. Submission closes **23:59 IST tonight**._
 
 ## What this is
 
@@ -19,9 +19,10 @@ _Last updated: 20 Dec 2026, ~23:15 IST. Submission closes **23:59 IST tonight**.
 | All tests | `cd backend && npm test`: **19/19 pass**, no network needed |
 | Web app redesign | Done: LED dot-matrix design (Doto, Geist, Geist Mono), ES modules (`app/dom/fx/chart/map.js`), no inline code |
 | Security headers | Strict CSP (no `unsafe-inline`), HSTS, permissions policy, nosniff; checked live with zero console violations |
-| AWS deployment | **Live**, redeployed 23:09 IST; three demo replays pre-warmed in DynamoDB (about 0.1 s each) |
-| Checked in a browser | Desktop 1280, tablet 700 and phone 375 widths: no horizontal overflow, fonts and map load |
-| GitHub repo | **Pushed** (`b9d640f` plus the docs commit) |
+| AWS deployment | **Live**, last redeployed 23:25 IST (assets `?v=5`); three demo replays pre-warmed in DynamoDB (about 0.1 s each) |
+| Checked in a browser | Desktop 1280, tablet 700 and phone 375 widths: no horizontal overflow, fonts and map load. The video script's steps were run on the live site and work |
+| Frontend review (ecc code-reviewer, 23:20 IST) | **APPROVE**, no critical or high findings. Four low findings fixed, verified in the browser and deployed: a hand-edited link with an unsupported `flex` no longer fails (the form keeps its value); a superseded request can no longer flash a false error; a new plan stops an older chart animation; the strip centres the chosen bar. Left as is: focus stays on the button after a plan (the result is announced in the live region), and the map can be dragged on phones (not tested on a device) |
+| GitHub repo | **Pushed**, `main` is current |
 | Demo video | **Not recorded**: script in `docs/DEMO_SCRIPT.md` |
 | Form submission | **Not submitted**: text in `docs/SUBMISSION.md` |
 
