@@ -205,10 +205,10 @@ function drawTrip(ctx, vertices, style, progress) {
 }
 
 /**
- * Draws the chart. `progress` (0..1) is how much of each drive is drawn; with
+ * Paints one frame. `progress` (0..1) is how much of each drive is drawn; with
  * `selectedOnly`, the planned and best drives are drawn in full and only the selection animates.
  */
-export function drawFogChart(canvas, data, selected, progress = 1, selectedOnly = false) {
+function paint(canvas, data, selected, progress, selectedOnly) {
   const geo = layout(canvas, data);
   if (!geo) return;
   const pixelWidth = Math.round(geo.width * geo.dpr);
@@ -236,18 +236,29 @@ export function drawFogChart(canvas, data, selected, progress = 1, selectedOnly 
   ctx.restore();
 }
 
-/** Draws the drives in over time, like headlights moving through the fog. */
-export function animateFogChart(canvas, data, selected, { selectedOnly = false } = {}) {
+/** Stops the running drive animation, so an earlier plan can't keep painting over a newer one. */
+function stopAnimation() {
   cancelAnimationFrame(frame);
   frame = 0;
+}
+
+/** Draws the chart at once, ending any animation that is still drawing an earlier plan. */
+export function drawFogChart(canvas, data, selected, progress = 1, selectedOnly = false) {
+  stopAnimation();
+  paint(canvas, data, selected, progress, selectedOnly);
+}
+
+/** Draws the drives in over time, like headlights moving through the fog. */
+export function animateFogChart(canvas, data, selected, { selectedOnly = false } = {}) {
+  stopAnimation();
   if (prefersReducedMotion()) {
-    drawFogChart(canvas, data, selected);
+    paint(canvas, data, selected, 1, false);
     return;
   }
   const started = performance.now();
   const tick = (now) => {
     const t = Math.min(1, (now - started) / DRAW_MS);
-    drawFogChart(canvas, data, selected, easeInOutCubic(t), selectedOnly);
+    paint(canvas, data, selected, easeInOutCubic(t), selectedOnly);
     frame = t < 1 ? requestAnimationFrame(tick) : 0;
   };
   frame = requestAnimationFrame(tick);
@@ -255,7 +266,7 @@ export function animateFogChart(canvas, data, selected, { selectedOnly = false }
 
 /** Redraws in full, unless an animation is running (it re-measures on every frame anyway). */
 export function redrawFogChart(canvas, data, selected) {
-  if (!frame) drawFogChart(canvas, data, selected);
+  if (!frame) paint(canvas, data, selected, 1, false);
 }
 
 /** Drops the cached dot layer, e.g. once the web fonts for the axis labels arrive. */

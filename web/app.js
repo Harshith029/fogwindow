@@ -47,11 +47,18 @@ function formParams() {
   return params;
 }
 
-/** Copies the given fields into the form; fields that aren't given are left as they are. */
+/**
+ * Copies the given fields into the form. A field that isn't given, or that its control can't hold
+ * (a hand-edited link with flex=3 has no matching option), keeps its current value.
+ */
 function fillForm(values) {
   for (const key of FORM_FIELDS) {
     const value = values.get(key);
-    if (value) $(`#${key}`).value = value;
+    if (!value) continue;
+    const control = $(`#${key}`);
+    const previous = control.value;
+    control.value = value;
+    if (control.value !== value) control.value = previous;
   }
   const mode = values.get('mode');
   if (mode === 'live' || mode === 'replay') $(`input[name="mode"][value="${mode}"]`).checked = true;
@@ -99,7 +106,9 @@ async function runPlan(params) {
     render();
     $('#results').scrollIntoView({ behavior: prefersReducedMotion() ? 'auto' : 'smooth', block: 'start' });
   } catch (err) {
-    if (err?.name === 'AbortError') return;
+    // A newer request replaced this one. Reading the body can fail for that reason with a
+    // different error, so check the signal too, or a stale failure would show as an error.
+    if (err?.name === 'AbortError' || controller.signal.aborted) return;
     setStatus('error', err instanceof PlanError ? err.message : 'Could not reach FogWindow. Check your connection and try again.');
     sign.show('TRY AGAIN', 'red');
   } finally {
@@ -311,7 +320,8 @@ function buildStrip(d) {
   strip.replaceChildren(...state.bars.map(({ bar }) => bar));
   markSelected();
   const current = state.bars.find(({ trip }) => trip.depart === state.selected?.depart);
-  if (current) strip.scrollLeft = current.bar.offsetLeft - strip.clientWidth / 2;
+  // Centre the chosen bar (offsets are measured from the strip, which is positioned in CSS).
+  if (current) strip.scrollLeft = current.bar.offsetLeft + current.bar.offsetWidth / 2 - strip.clientWidth / 2;
 }
 
 function renderSelected() {

@@ -382,6 +382,7 @@ select.input option { background-color: #0b0f17; color: var(--text); }
 
 /* Departure strip: each column is an LED bar graph. */
 .strip {
+  position: relative; /* bars' offsetLeft is measured from here, for centring the chosen one */
   display: flex; gap: 5px; height: 196px; padding: 20px 2px 2px;
   overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent;
 }
