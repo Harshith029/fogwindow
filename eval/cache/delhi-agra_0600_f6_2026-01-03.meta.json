@@ -1,11 +1,11 @@
 {
   "url": "https://ddb8k5861l.execute-api.ap-south-1.amazonaws.com/api/plan?from=Delhi&to=Agra&day=tomorrow&leave=06%3A00&flex=6&mode=replay&replayDate=2026-01-03",
   "status": 200,
-  "fetchedAt": "2026-12-20T23:10:47.938Z",
-  "ms": 496,
+  "fetchedAt": "2026-12-20T23:45:09.040Z",
+  "ms": 47,
   "attempt": 1,
   "headers": {
-    "date": "Sun, 20 Dec 2026 23:10:47 GMT",
+    "date": "Sun, 20 Dec 2026 23:45:08 GMT",
     "content-type": "application/json; charset=utf-8",
     "cache-control": "public, max-age=120"
   }

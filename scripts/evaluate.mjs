@@ -7,7 +7,8 @@
  * keeps every raw response in eval/cache/, and compares four departures per route-date:
  *   A  the preferred departure (data.planned)
  *   B  leaving at 09:00 IST, a common rule of thumb, when it falls inside the window
- *   C  FogWindow's own pick (data.best: lowest exposure, nearest the plan among near-ties)
+ *   C  FogWindow's own pick (data.best: least dense fog, then lowest exposure, then nearest the
+ *      plan, then earliest arrival, then earliest departure; no tolerance band)
  *   D  a deadline-aware pick made here: least dense fog, then least exposure, among the
  *      scored departures that arrive no later than A's arrival + DEADLINE_TOLERANCE_MIN
  *      (D-late: the same rule without departures earlier than A, as a sensitivity check)
@@ -56,11 +57,9 @@ const DAY_S = 86400;
 const SHALLOW_LEVEL = 1;
 const MODERATE_LEVEL = 2;
 const DENSE_LEVEL = 3;
-// FogWindow's own heuristics (backend/src/fog.mjs at 73bbea1), used only to check the API's output.
+// FogWindow's own heuristics (backend/src/fog.mjs at ae7fef5), used only to check the API's output.
 const SPEED_FACTOR = Object.freeze([1, 0.9, 0.7, 0.5, 0.35]);
 const EXPOSURE_WEIGHT = Object.freeze([0, 0.15, 1, 3, 6]);
-const TIE_RATIO = 0.05;
-const TIE_MIN = 1;
 const KM_TOLERANCE = 0.5;
 const NEWER_FIELDS = Object.freeze(['allFogKm', 'shallowKm', 'complete', 'recommendations']);
 const STRATEGIES = Object.freeze(['A', 'B', 'C', 'D', 'DLate']);
@@ -351,14 +350,16 @@ function deadlinePick(candidates, planned, plannedTs, notBefore = -Infinity) {
   return eligible.reduce((best, c) => (order(c, best) < 0 ? c : best));
 }
 
-/** FogWindow's documented rule: lowest exposure; among near-ties, the departure nearest the plan. */
+/** FogWindow's documented rule (compareTrips in backend/src/fog.mjs): dense km, exposure, nearest the plan, earliest arrival, earliest departure. */
 function documentedPick(candidates, plannedTs) {
   if (candidates.length === 0) return null;
-  const minExposure = Math.min(...candidates.map((c) => c.exposure));
-  const band = minExposure + Math.max(TIE_MIN, minExposure * TIE_RATIO);
-  return candidates
-    .filter((c) => c.exposure <= band)
-    .reduce((a, b) => (Math.abs(b.depart - plannedTs) < Math.abs(a.depart - plannedTs) ? b : a));
+  const order = (x, y) =>
+    x.denseKm - y.denseKm ||
+    x.exposure - y.exposure ||
+    Math.abs(x.depart - plannedTs) - Math.abs(y.depart - plannedTs) ||
+    x.arrive - y.arrive ||
+    x.depart - y.depart;
+  return candidates.reduce((best, c) => (order(c, best) < 0 ? c : best));
 }
 
 /** Re-drives one departure from the raw grid, as a check on the API's arithmetic. */
@@ -806,8 +807,8 @@ function renderChecks(results) {
     `- Dense and moderate-or-worse km re-added from each departure's per-stretch levels: ${s.checks.levelSumMismatches} ` +
       `mismatches over ${KM_TOLERANCE} km. Exposure re-added with the weights above: ${s.checks.exposureMismatches} mismatches ` +
       `over ${KM_TOLERANCE}.`,
-    `- FogWindow's pick re-derived from the scored departures with the documented rule (lowest exposure; within 5%, ` +
-      `at least 1 point, the nearest the preferred time) matched the API's pick on ${pct(s.checks.bestPickMatchesRule)} route-dates.`,
+    `- FogWindow's pick re-derived from the scored departures with the documented rule (least dense fog, then lowest exposure, ` +
+      `then nearest the preferred time, then earliest arrival, then earliest departure) matched the API's pick on ${pct(s.checks.bestPickMatchesRule)} route-dates.`,
     `- Scored road length as a share of the router's distance: median ${s.checks.scoredKmVsRouteKm.median}% ` +
       `(range ${s.checks.scoredKmVsRouteKm.min}% to ${s.checks.scoredKmVsRouteKm.max}%).`,
     `- The API's own DynamoDB cache state for the weather grid, per valid route-date: ` +
