@@ -23,3 +23,8 @@ export function isRealDate(dateString) {
   const date = new Date(Date.UTC(y, m - 1, d));
   return date.toISOString().slice(0, 10) === dateString;
 }
+
+/** HH:MM of a unix time, as seen in India. */
+export function istClock(ts) {
+  return new Date((ts + IST_OFFSET_SECONDS) * 1000).toISOString().slice(11, 16);
+}

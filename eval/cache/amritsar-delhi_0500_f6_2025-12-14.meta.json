@@ -1,0 +1,12 @@
+{
+  "url": "https://ddb8k5861l.execute-api.ap-south-1.amazonaws.com/api/plan?from=Amritsar&to=Delhi&day=tomorrow&leave=05%3A00&flex=6&mode=replay&replayDate=2025-12-14",
+  "status": 200,
+  "fetchedAt": "2026-12-20T23:08:49.030Z",
+  "ms": 256,
+  "attempt": 1,
+  "headers": {
+    "date": "Sun, 20 Dec 2026 23:08:48 GMT",
+    "content-type": "application/json; charset=utf-8",
+    "cache-control": "public, max-age=120"
+  }
+}

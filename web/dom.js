@@ -21,6 +21,7 @@ const timeFmt = new Intl.DateTimeFormat('en-IN', { timeZone: TZ, hour: 'numeric'
 const clockFmt = new Intl.DateTimeFormat('en-GB', { timeZone: TZ, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 const dayFmt = new Intl.DateTimeFormat('en-IN', { timeZone: TZ, weekday: 'short', day: 'numeric', month: 'short' });
 const shortDayFmt = new Intl.DateTimeFormat('en-IN', { timeZone: TZ, day: 'numeric', month: 'short' });
+const dateFmt = new Intl.DateTimeFormat('en-IN', { timeZone: TZ, weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
 
 const toDate = (ts) => new Date(ts * 1000);
 
@@ -32,8 +33,22 @@ export const fmtClock = (ts) => clockFmt.format(toDate(ts));
 export const fmtDay = (ts) => dayFmt.format(toDate(ts));
 /** @param {number} ts Unix seconds. @returns {string} e.g. "30 Dec" */
 export const fmtShortDay = (ts) => shortDayFmt.format(toDate(ts));
+/** @param {number} ts Unix seconds. @returns {string} e.g. "Tue, 30 Dec, 2025" */
+export const fmtDate = (ts) => dateFmt.format(toDate(ts));
 export const fmtWhen = (ts) => `${fmtDay(ts)}, ${fmtTime(ts)}`;
 export const fmtKm = (km) => `${Math.round(km)} km`;
+/** @param {number} ts Unix seconds. @returns {string} the IST calendar date, e.g. "2025-12-30" */
+export const istDate = (ts) => new Date((ts + IST_OFFSET_SECONDS) * 1000).toISOString().slice(0, 10);
+/** "7:30 am", or "11:00 pm on Mon, 29 Dec" when `ts` falls on a different IST date from `refTs`. */
+export const fmtTimeOn = (ts, refTs) => (istDate(ts) === istDate(refTs) ? fmtTime(ts) : `${fmtTime(ts)} on ${fmtDay(ts)}`);
+/** "6:40–7:30 am": the first period is dropped when both times share it. */
+export function fmtTimeRange(a, b) {
+  const [from, to] = [fmtTime(a), fmtTime(b)];
+  // Some engines put a narrow no-break space before am/pm, which \s also matches.
+  const [fromClock, fromPeriod] = from.split(/\s+/);
+  const toPeriod = to.split(/\s+/)[1];
+  return fromPeriod && fromPeriod === toPeriod ? `${fromClock}–${to}` : `${from}–${to}`;
+}
 
 /** @param {number} minutes @returns {string} e.g. "5 h 38 min" */
 export function fmtDuration(minutes) {

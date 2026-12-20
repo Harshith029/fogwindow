@@ -6,3 +6,7 @@ backend/public/
 .env.*
 .DS_Store
 Thumbs.db
+# Local-only notes, video work files and browser-check output
+CLAUDE.local.md
+video/
+.browser-check/

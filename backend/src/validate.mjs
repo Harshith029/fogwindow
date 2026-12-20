@@ -10,6 +10,7 @@ const MAX_FLEX_HOURS = 12;
 const DEFAULT_FLEX_HOURS = 6;
 const DEFAULT_LEAVE = '05:00';
 const EARLIEST_REPLAY_DATE = '2022-01-01';
+const BUFFER_CHOICES = Object.freeze(['0', '15', '30', '60']);
 const REPLAY_LAG_DAYS = 3;
 
 /** A real dense-fog night over Delhi and the Yamuna/Agra-Lucknow expressways. */
@@ -23,10 +24,34 @@ function place(value, label) {
   return text;
 }
 
+function clockMinutes(match) {
+  return Number(match[1]) * 60 + Number(match[2]);
+}
+
 function leaveMinutes(value) {
   const match = TIME_PATTERN.exec(String(value ?? DEFAULT_LEAVE));
   if (!match) throw new UserError('Departure time must look like 05:30.');
-  return Number(match[1]) * 60 + Number(match[2]);
+  return clockMinutes(match);
+}
+
+// Optional fields: a missing or empty value (an empty form field) means "not set".
+const isUnset = (value) => value == null || value === '';
+
+/** Arrive-by clock time in IST, as minutes after midnight, or null when not set. */
+function arriveByMinutes(value) {
+  if (isUnset(value)) return null;
+  const match = TIME_PATTERN.exec(String(value));
+  if (!match) throw new UserError('Arrive-by time must look like 15:00.');
+  return clockMinutes(match);
+}
+
+/** Safety buffer before the arrive-by time, in minutes (only used with arriveBy). */
+function bufferMinutes(value) {
+  if (isUnset(value)) return 0;
+  if (!BUFFER_CHOICES.includes(String(value))) {
+    throw new UserError('Buffer must be 0, 15, 30 or 60 minutes.');
+  }
+  return Number(value);
 }
 
 function dayOffset(value) {
@@ -78,5 +103,7 @@ export function parsePlanQuery(query, nowTs) {
     flexHours: flexHours(q.flex),
     mode: m,
     replayDate: m === 'replay' ? replayDate(q.replayDate, nowTs) : null,
+    arriveByMinutes: arriveByMinutes(q.arriveBy),
+    bufferMin: bufferMinutes(q.buffer),
   });
 }

@@ -1,23 +1,28 @@
 /**
- * FogWindow web app: the planner form, the verdict and the result views.
+ * FogWindow web app: the planner form, the request lifecycle and the result page.
  * Plain ES modules, no build step. API data only ever reaches the page as text.
  */
+import { $, REPLAY_DATE, el, fmtDate, fmtTime, fmtTimeOn, prefersReducedMotion } from './dom.js?v=6';
+import { LedSign, countUp, initReveals, initSpotlight, reveal, whenVisible } from './fx.js?v=6';
+import { TRIP_STYLES, animateFogChart, drawFogChart, redrawFogChart, resetFogChartCache, stopFogChart } from './chart.js?v=6';
+import { createRouteMap } from './map.js?v=6';
+import { BUFFERS, normalizePlan, shareText } from './model.js?v=6';
+import { createSimulator } from './sim.js?v=6';
 import {
-  $, LEVELS, REPLAY_DATE, clockParts, el, fmtClock, fmtDay, fmtDuration, fmtKm, fmtTime, fmtWhen, prefersReducedMotion,
-} from './dom.js';
-import { LedSign, countUp, initReveals, initSpotlight, reveal, whenVisible } from './fx.js';
-import { TRIP_STYLES, animateFogChart, drawFogChart, redrawFogChart, resetFogChartCache } from './chart.js';
-import { createRouteMap } from './map.js';
+  answerBlock, legendKeys, renderCompare, renderRobustness, renderTimeline, renderWhy, statsList, verdictModel,
+} from './views.js?v=6';
 
 const API_BASE = String(window.FOGWINDOW_API || '').replace(/\/$/, '');
-const FORM_FIELDS = Object.freeze(['from', 'to', 'day', 'leave', 'flex']);
+const FORM_FIELDS = Object.freeze(['from', 'to', 'day', 'leave', 'flex', 'arriveBy', 'buffer']);
+const TIME_PATTERN = /^([01]\d|2[0-3]):([0-5]\d)$/;
 const STEP_MS = 900;
 const COPY_FEEDBACK_MS = 2200;
 const PRESETS = Object.freeze([
   ['Delhi', 'Lucknow'], ['Noida', 'Gurugram'], ['Delhi', 'Agra'], ['Delhi', 'Chandigarh'],
   ['Delhi', 'Jaipur'], ['Amritsar', 'Delhi'], ['Kanpur', 'Varanasi'], ['Patna', 'Varanasi'],
 ]);
-const IDLE_SIGN = Object.freeze(['FOG AHEAD', 'VISIBILITY 50M', 'DRIVE SLOW', 'LEAVE SMARTER']);
+// Idle messages only: nothing here may read like a weather reading.
+const IDLE_SIGN = Object.freeze(['CHECK THE FOG', 'LEAVE SMARTER', 'DRIVE SLOW']);
 // These mirror what the API really does for each request, in order.
 const LOADING_STEPS = Object.freeze([
   { sign: 'FINDING ROAD', text: 'Finding your road on OpenStreetMap' },
@@ -29,22 +34,50 @@ const LOADING_STEPS = Object.freeze([
 class PlanError extends Error {}
 
 const sign = new LedSign($('#sign-text'));
-const state = { data: null, selected: null, map: null, request: null, bars: [], cancelChartIntro: null };
+const state = {
+  plan: null, selected: null, highlight: null, map: null,
+  request: null, requestId: 0, lastParams: null, cancelChartIntro: null,
+};
+const sim = createSimulator({
+  strip: $('#strip'),
+  range: $('#sim-range'),
+  marks: $('#sim-marks'),
+  readout: $('#selected'),
+  reset: $('#sim-reset'),
+  onPick: (trip, { animate }) => select(trip, { animate }),
+});
 
-function setStatus(kind, message = '') {
+function setStatus(kind, message = '', retry = false) {
   const box = $('#status');
   box.className = kind ? `status is-${kind}` : 'status';
   box.textContent = message;
+  $('#retry').hidden = !retry;
 }
 
 // ---------- form ----------
 
 function formParams() {
   const data = new FormData($('#plan-form'));
+  const value = (key) => String(data.get(key) ?? '').trim();
   const params = new URLSearchParams();
-  for (const key of [...FORM_FIELDS, 'mode']) params.set(key, String(data.get(key) ?? '').trim());
+  for (const key of ['from', 'to', 'day', 'leave', 'flex', 'mode']) params.set(key, value(key));
   if (params.get('mode') === 'replay') params.set('replayDate', REPLAY_DATE);
+  // Only sent when set, so anyone who never opens "More options" gets exactly the old plan.
+  const arriveBy = value('arriveBy');
+  if (TIME_PATTERN.test(arriveBy)) {
+    params.set('arriveBy', arriveBy);
+    const buffer = Number(value('buffer'));
+    if (BUFFERS.includes(buffer) && buffer > 0) params.set('buffer', String(buffer));
+  }
   return params;
+}
+
+function describeArriveBy() {
+  const value = $('#arriveBy').value;
+  const buffer = Number($('#buffer').value);
+  $('#more small').textContent = TIME_PATTERN.test(value)
+    ? `Arrive by ${value} IST${buffer ? `, ${buffer} min buffer` : ''}`
+    : 'Arrive by a set time';
 }
 
 /**
@@ -62,6 +95,8 @@ function fillForm(values) {
   }
   const mode = values.get('mode');
   if (mode === 'live' || mode === 'replay') $(`input[name="mode"][value="${mode}"]`).checked = true;
+  if (TIME_PATTERN.test(values.get('arriveBy') ?? '')) $('#more').open = true;
+  describeArriveBy();
 }
 
 /** Shows what the server is doing while it works (the steps are real, the pacing is approximate). */
@@ -84,37 +119,72 @@ function playLoadingSteps() {
 async function fetchPlan(params, signal) {
   const res = await fetch(`${API_BASE}/api/plan?${params}`, { headers: { accept: 'application/json' }, signal });
   const body = await res.json().catch(() => null);
-  if (!res.ok || !body?.ok) {
+  if (!res.ok || !body?.ok || !body.data?.planned) {
     throw new PlanError(body?.error || `Something went wrong (${res.status}). Please try again.`);
   }
   return body.data;
 }
 
+// ---------- request lifecycle ----------
+
+function cancelChart() {
+  state.cancelChartIntro?.();
+  state.cancelChartIntro = null;
+  stopFogChart();
+}
+
+/** While a new plan loads, the old one stays visible but dimmed and unusable, sharing included. */
+function markStale(stale) {
+  const body = $('#result-body');
+  body.inert = stale;
+  body.classList.toggle('is-stale', stale);
+  $('#results').setAttribute('aria-busy', String(stale));
+}
+
+/** A failed request hides the previous answer, so it can't be read or shared as this one's. */
+function showFailure(message) {
+  cancelChart();
+  state.plan = null;
+  state.selected = null;
+  state.highlight = null;
+  markStale(false);
+  $('#result-body').hidden = true;
+  $('#result-error-text').textContent = message;
+  $('#result-error').hidden = false;
+  $('#results').hidden = false;
+  setStatus('error', message, true);
+  sign.show('TRY AGAIN', 'red');
+}
+
 async function runPlan(params) {
   state.request?.abort();
   const controller = new AbortController();
+  const id = ++state.requestId;
   state.request = controller;
+  state.lastParams = params;
   const button = $('#go');
   button.disabled = true;
   button.setAttribute('aria-busy', 'true');
+  if (state.plan) markStale(true);
   const stopSteps = playLoadingSteps();
   try {
     const data = await fetchPlan(params, controller.signal);
-    state.data = data;
-    state.selected = data.best ?? data.planned;
+    // The latest request wins: anything that finishes after a newer one started is dropped.
+    if (id !== state.requestId) return;
+    const plan = normalizePlan(data, { arriveBy: params.get('arriveBy'), buffer: params.get('buffer') });
+    state.plan = plan;
+    state.selected = plan.recommended ?? plan.planned;
+    state.highlight = null;
     history.replaceState(null, '', `${location.pathname}?${params}`);
     render();
     $('#results').scrollIntoView({ behavior: prefersReducedMotion() ? 'auto' : 'smooth', block: 'start' });
   } catch (err) {
-    // A newer request replaced this one. Reading the body can fail for that reason with a
-    // different error, so check the signal too, or a stale failure would show as an error.
-    if (err?.name === 'AbortError' || controller.signal.aborted) return;
-    setStatus('error', err instanceof PlanError ? err.message : 'Could not reach FogWindow. Check your connection and try again.');
-    sign.show('TRY AGAIN', 'red');
+    if (id !== state.requestId || err?.name === 'AbortError' || controller.signal.aborted) return;
+    showFailure(err instanceof PlanError ? err.message : 'Could not reach FogWindow. Check your connection and try again.');
   } finally {
     stopSteps();
     // A newer request owns the button if this one was replaced.
-    if (state.request === controller) {
+    if (id === state.requestId) {
       state.request = null;
       button.disabled = false;
       button.removeAttribute('aria-busy');
@@ -124,111 +194,10 @@ async function runPlan(params) {
 
 // ---------- verdict ----------
 
-const onRoad = (t) => fmtDuration((t.arrive - t.depart) / 60);
-
-function tripStats(t) {
-  return [
-    { label: 'Dense fog', value: fmtKm(t.denseKm), good: t.denseKm < 1 },
-    { label: 'Any fog', value: fmtKm(t.fogKm), good: t.fogKm < 3 },
-    { label: 'On the road', value: onRoad(t) },
-    { label: 'You arrive', value: fmtTime(t.arrive), note: fmtDay(t.arrive) },
-  ];
-}
-
-function compareStats(p, b) {
-  return [
-    { label: 'Dense fog', value: fmtKm(b.denseKm), was: fmtKm(p.denseKm), good: b.denseKm < p.denseKm },
-    { label: 'Any fog', value: fmtKm(b.fogKm), was: fmtKm(p.fogKm), good: b.fogKm < p.fogKm },
-    { label: 'On the road', value: onRoad(b), was: onRoad(p), good: b.arrive - b.depart < p.arrive - p.depart },
-    { label: 'You arrive', value: fmtTime(b.arrive), note: fmtDay(b.arrive), was: fmtTime(p.arrive) },
-  ];
-}
-
-function noForecastVerdict() {
-  return {
-    tone: 'none', label: 'No forecast yet', at: null, sign: ['NO FORECAST', 'amber'],
-    headline: 'The forecast does not reach that far yet.',
-    detail: 'Forecasts cover about the next two days. Try an earlier departure.',
-    stats: [], saving: null,
-  };
-}
-
-function clearVerdict(d) {
-  const { planned: p, best: b } = d;
-  const lighterLater = b.depart !== p.depart && b.exposure < p.exposure;
-  return {
-    tone: 'clear', label: 'Your start looks clear', at: p.depart, sign: ['ROAD CLEAR', 'green'],
-    headline: `Your ${fmtTime(p.depart)} departure looks clear.`,
-    detail: lighterLater
-      ? `No dense or moderate fog is forecast on your ${fmtKm(d.route.distanceKm)} drive, only patches of light mist. If you can, leaving at ${fmtTime(b.depart)} avoids even that.`
-      : `No dense fog is forecast on your ${fmtKm(d.route.distanceKm)} drive. You should arrive around ${fmtWhen(p.arrive)}.`,
-    stats: tripStats(p), saving: null,
-  };
-}
-
-function alreadyBestVerdict(d) {
-  const p = d.planned;
-  return {
-    tone: 'warn', label: 'Already your best start', at: p.depart, sign: ['DRIVE SLOW', 'amber'],
-    headline: `${fmtTime(p.depart)} is already your best option.`,
-    detail: `Expect about ${fmtKm(p.fogKm)} in fog, ${fmtKm(p.denseKm)} of it dense. Shifting by up to ${d.flexHours} hours doesn't help, so drive slowly with low beams on.`,
-    stats: tripStats(p), saving: null,
-  };
-}
-
-function shiftVerdict(d) {
-  const { planned: p, best: b } = d;
-  const shift = b.depart > p.depart
-    ? `${fmtDuration((b.depart - p.depart) / 60)} later`
-    : `${fmtDuration((p.depart - b.depart) / 60)} earlier`;
-  const delta = (b.arrive - p.arrive) / 60;
-  const arrival = Math.abs(delta) < 5
-    ? 'about when you planned to'
-    : `${fmtDuration(delta)} ${delta > 0 ? 'later' : 'earlier'} than planned`;
-  const { clock, period } = clockParts(b.depart);
-  let saving = null;
-  if (p.denseKm - b.denseKm >= 1) saving = { km: p.denseKm - b.denseKm, what: 'dense fog' };
-  else if (p.fogKm - b.fogKm >= 1) saving = { km: p.fogKm - b.fogKm, what: 'fog' };
-  return {
-    tone: 'go', label: 'Leave at', at: b.depart, sign: [`LEAVE ${clock} ${period}`, 'green'],
-    headline: `Leave at ${fmtTime(b.depart)} instead of ${fmtTime(p.depart)}.`,
-    detail: `Setting off ${shift} cuts dense fog on your route from ${fmtKm(p.denseKm)} to ${fmtKm(b.denseKm)}, and all fog from ${fmtKm(p.fogKm)} to ${fmtKm(b.fogKm)}. You arrive ${fmtWhen(b.arrive)}, ${arrival}.`,
-    stats: compareStats(p, b),
-    saving,
-  };
-}
-
-function verdictModel(d) {
-  const p = d.planned;
-  if (!d.best) return noForecastVerdict();
-  if (p.unknownKm === 0 && p.denseKm < 1 && p.fogKm < 3) return clearVerdict(d);
-  if (d.best.depart === p.depart) return alreadyBestVerdict(d);
-  return shiftVerdict(d);
-}
-
-function answerBlock(v) {
-  const label = el('p', { class: 'answer-label', text: v.label });
-  if (v.at == null) return el('div', { class: 'answer' }, label, el('p', { class: 'answer-time', text: '--:--' }));
-  const { clock, period } = clockParts(v.at);
-  return el('div', { class: 'answer' },
-    label,
-    el('p', { class: 'answer-time' }, el('span', { text: clock }), el('span', { class: 'answer-period', text: period })),
-    el('p', { class: 'answer-day', text: fmtDay(v.at) }));
-}
-
 function savingLine({ km, what }) {
   const count = el('strong', { class: 'saving-km', text: '0' });
   countUp(count, km, (value) => Math.round(value).toLocaleString('en-IN'));
-  return el('p', { class: 'saving' }, count, el('span', { text: `km less ${what} on your drive` }));
-}
-
-function statsList(stats) {
-  return el('dl', { class: 'stats' }, stats.map((s) => el('div', { class: 'stat' },
-    el('dt', { text: s.label }),
-    el('dd', {},
-      el('span', { class: s.good ? 'stat-value is-good' : 'stat-value', text: s.value }),
-      s.note ? el('span', { class: 'stat-note', text: s.note }) : null,
-      s.was ? el('span', { class: 'stat-was' }, 'Your plan: ', el('s', { text: s.was })) : null))));
+  return el('p', { class: 'saving' }, count, el('span', { text: `km less ${what} than your plan` }));
 }
 
 function flashLabel(button, text) {
@@ -238,127 +207,98 @@ function flashLabel(button, text) {
   window.setTimeout(() => { button.textContent = original; }, COPY_FEEDBACK_MS);
 }
 
-/** Families plan winter trips together, so the plan is one tap from WhatsApp. */
-function shareRow(summary) {
-  const url = location.href;
-  const copy = el('button', { type: 'button', class: 'btn btn-ghost', text: 'Copy link' });
+const currentShareText = () => shareText(state.plan, state.selected, location.href);
+
+/** Families plan winter trips together, so the selected drive is one tap from WhatsApp. */
+function shareRow() {
+  const copy = el('button', { type: 'button', class: 'btn btn-ghost', text: 'Copy plan' });
   copy.addEventListener('click', async () => {
+    if (!state.plan) return;
     try {
-      await navigator.clipboard.writeText(url);
-      flashLabel(copy, 'Link copied');
+      await navigator.clipboard.writeText(currentShareText());
+      flashLabel(copy, 'Plan copied');
     } catch {
       flashLabel(copy, 'Copy blocked: use the address bar');
     }
   });
-  const whatsapp = el('a', {
-    class: 'btn btn-wa',
-    href: `https://wa.me/?text=${encodeURIComponent(`${summary} Checked with FogWindow: ${url}`)}`,
-    target: '_blank',
-    rel: 'noopener noreferrer',
-    text: 'Share on WhatsApp',
-  });
-  return el('div', { class: 'share' }, whatsapp, copy);
+  const whatsapp = el('a', { id: 'share-wa', class: 'btn btn-wa', target: '_blank', rel: 'noopener noreferrer', text: 'Share on WhatsApp' });
+  return el('div', { class: 'share' }, whatsapp, copy, el('p', { id: 'share-note', class: 'share-note' }));
 }
 
-function renderVerdict(d, v) {
+function updateShare() {
+  const link = $('#share-wa');
+  if (!link || !state.plan || !state.selected) return;
+  link.href = `https://wa.me/?text=${encodeURIComponent(currentShareText())}`;
+  const t = state.selected;
+  $('#share-note').textContent = `Shares the selected start: ${fmtDate(t.depart)}, ${fmtTime(t.depart)} IST${state.plan.deadline ? ', with your deadline' : ''}.`;
+}
+
+function sourceTag(plan) {
+  if (plan.mode === 'replay') {
+    return el('span', { class: 'tag is-replay', text: `Replay · archived forecast, ${fmtDate(plan.now)}` });
+  }
+  const f = plan.forecast;
+  const fresh = Number.isFinite(f?.fetchedAt) ? ` · fetched ${fmtTimeOn(f.fetchedAt, plan.now)}${f.cached ? ' (cached)' : ''}` : '';
+  return el('span', { class: 'tag is-live', text: `Live forecast${fresh}` });
+}
+
+function renderVerdict(plan, v) {
   const box = $('#verdict');
   box.dataset.tone = v.tone;
-  const tag = d.mode === 'replay'
-    ? el('span', { class: 'tag is-replay', text: `Replay · archived forecast, ${fmtDay(d.now)}` })
-    : el('span', { class: 'tag is-live', text: 'Live forecast' });
   const copy = el('div', { class: 'verdict-copy' },
     el('h2', { class: 'headline', id: 'verdict-title', text: v.headline }),
     el('p', { class: 'detail', text: v.detail }),
+    v.gap ? el('p', { class: 'gap', text: v.gap }) : null,
     v.saving ? savingLine(v.saving) : null);
-  const parts = [
-    el('div', { class: 'verdict-top' }, tag, el('span', { class: 'route-line', text: `${d.from.name} → ${d.to.name} · ${fmtKm(d.route.distanceKm)}` })),
+  const deadline = plan.deadline
+    ? el('span', { class: 'route-line', text: `Arrive by ${fmtTimeOn(plan.deadline.arriveByTs, plan.planned.depart)}${plan.deadline.bufferMin ? ` with a ${plan.deadline.bufferMin} min buffer` : ''}` })
+    : null;
+  box.replaceChildren(...[
+    el('div', { class: 'verdict-top' }, sourceTag(plan),
+      el('span', { class: 'route-line', text: `${plan.from.name} → ${plan.to.name} · ${Math.round(plan.route.distanceKm)} km` }), deadline),
     el('div', { class: 'verdict-main' }, answerBlock(v), copy),
     v.stats.length ? statsList(v.stats) : null,
-    shareRow(`${d.from.name} → ${d.to.name}: ${v.headline}`),
-  ];
-  box.replaceChildren(...parts.filter(Boolean));
+    shareRow(),
+  ].filter(Boolean));
 }
 
-// ---------- departures, chart, map ----------
+// ---------- selection-driven views ----------
 
-function markSelected() {
-  for (const { bar, trip } of state.bars) {
-    const on = trip.depart === state.selected?.depart;
-    bar.classList.toggle('is-selected', on);
-    bar.setAttribute('aria-pressed', String(on));
-  }
-}
-
-/** Builds the LED columns once per plan; selection later only toggles classes, so focus stays put. */
-function buildStrip(d) {
-  const strip = $('#strip');
-  if (!d.candidates.length) {
-    state.bars = [];
-    strip.replaceChildren(el('p', { class: 'hint', text: 'No departures to compare in this window.' }));
-    return;
-  }
-  const maxExposure = Math.max(1, ...d.candidates.map((c) => c.exposure));
-  const labelEvery = d.candidates.length > 26 ? 4 : 2;
-  state.bars = d.candidates.map((trip, i) => {
-    const ratio = trip.exposure / maxExposure;
-    const fill = el('span', { class: 'fill' });
-    fill.style.setProperty('--h', `${Math.max(6, ratio * 100).toFixed(1)}%`);
-    fill.style.setProperty('--c', `hsl(${Math.round(150 - 150 * ratio)} 80% 58%)`);
-    fill.style.setProperty('--i', String(i));
-    const label = `Leave ${fmtWhen(trip.depart)}: ${fmtKm(trip.fogKm)} in fog, ${fmtKm(trip.denseKm)} dense`;
-    const classes = ['bar', trip.depart === d.best?.depart && 'is-best', trip.depart === d.planned.depart && 'is-planned'];
-    const bar = el('button', {
-      type: 'button',
-      class: classes.filter(Boolean).join(' '),
-      title: label,
-      'aria-label': label,
-      'aria-pressed': 'false',
-      onclick: () => select(trip),
-    }, el('span', { class: 'track' }, fill), el('span', { class: 't', text: i % labelEvery === 0 ? fmtClock(trip.depart) : '' }));
-    return { bar, trip };
+function renderTimelineNow() {
+  renderTimeline($('#timeline'), state.selected, {
+    total: state.plan.totalKm,
+    highlighted: state.highlight,
+    onPick: (stretch) => {
+      state.highlight = stretch;
+      renderTimelineNow();
+      state.map?.highlight(stretch);
+      cancelChart();
+      drawFogChart($('#chart'), state.plan, state.selected, { highlight: stretch });
+    },
   });
-  strip.replaceChildren(...state.bars.map(({ bar }) => bar));
-  markSelected();
-  const current = state.bars.find(({ trip }) => trip.depart === state.selected?.depart);
-  // Centre the chosen bar (offsets are measured from the strip, which is positioned in CSS).
-  if (current) strip.scrollLeft = current.bar.offsetLeft + current.bar.offsetWidth / 2 - strip.clientWidth / 2;
 }
 
-function renderSelected() {
-  const t = state.selected;
-  if (!t) {
-    $('#selected').replaceChildren();
-    return;
-  }
-  $('#selected').replaceChildren(
-    el('span', { class: 'selected-k', text: 'Selected' }),
-    el('strong', { text: `Leave ${fmtWhen(t.depart)}` }),
-    el('span', { class: 'selected-arrow', 'aria-hidden': 'true', text: '→' }),
-    el('strong', { text: `arrive ${fmtTime(t.arrive)}` }),
-    el('span', { class: 'pill', text: `${fmtKm(t.fogKm)} in fog` }),
-    el('span', { class: 'pill is-dense', text: `${fmtKm(t.denseKm)} dense` }),
-  );
+function renderSelectionViews() {
+  renderTimelineNow();
+  renderRobustness($('#robust'), $('#robust-body'), state.plan, state.selected);
+  updateShare();
 }
 
-function renderLegend() {
-  const fog = LEVELS.slice(1).map((level) => {
-    const dot = el('span', { class: 'legend-dot', 'aria-hidden': 'true' });
-    dot.style.setProperty('--a', String(level.dot));
-    return el('span', { class: 'key' }, dot, `${level.label} (${level.range})`);
-  });
+function renderLegends() {
   const lines = Object.values(TRIP_STYLES).map((style) => {
     const line = el('span', { class: style.dash.length ? 'legend-line is-dashed' : 'legend-line', 'aria-hidden': 'true' });
     line.style.setProperty('--c', style.color);
     return el('span', { class: 'key' }, line, style.label);
   });
-  $('#legend').replaceChildren(...fog, ...lines);
+  $('#legend').replaceChildren(...legendKeys('chart'), ...lines);
+  $('#map-legend').replaceChildren(...legendKeys('map'));
 }
 
-function renderNotes(d) {
-  const items = d.notes.map((note) => el('li', { text: note }));
+function renderNotes(plan) {
+  const items = (plan.notes ?? []).map((note) => el('li', { text: note }));
   items.push(el('li', {
-    text: d.route.source === 'osrm'
-      ? `Route from OpenStreetMap roads (about ${fmtDuration(d.route.baseDurationMin)} without fog). Fog checked every ${Math.round(d.route.distanceKm / Math.max(1, d.points.length - 1))} km.`
+    text: plan.route.source === 'osrm'
+      ? `Route from OpenStreetMap roads (about ${Math.round(plan.route.baseDurationMin / 60 * 10) / 10} h without fog). Fog checked every ${Math.round(plan.route.distanceKm / Math.max(1, plan.points.length - 1))} km.`
       : 'Route is a straight-line estimate because the road router was unavailable.',
   }));
   $('#notes').replaceChildren(...items);
@@ -367,33 +307,40 @@ function renderNotes(d) {
 /** Draws the fog dots now and plays the drives in when the chart scrolls into view. */
 function renderChart() {
   const canvas = $('#chart');
-  state.cancelChartIntro?.();
-  state.cancelChartIntro = null;
+  cancelChart();
   if (prefersReducedMotion()) {
-    drawFogChart(canvas, state.data, state.selected);
+    drawFogChart(canvas, state.plan, state.selected);
     return;
   }
-  drawFogChart(canvas, state.data, state.selected, 0);
+  drawFogChart(canvas, state.plan, state.selected, { progress: 0 });
+  const plan = state.plan;
   state.cancelChartIntro = whenVisible(canvas, () => {
     state.cancelChartIntro = null;
-    animateFogChart(canvas, state.data, state.selected);
+    if (state.plan === plan) animateFogChart(canvas, plan, state.selected);
   });
 }
 
 function renderMap() {
   state.map ??= createRouteMap($('#map'));
-  state.map?.show(state.data, state.selected);
+  state.map?.show(state.plan, state.selected);
+  state.map?.highlight(null);
 }
 
 function render() {
-  const d = state.data;
-  const verdict = verdictModel(d);
+  const plan = state.plan;
+  const verdict = verdictModel(plan);
+  $('#result-error').hidden = true;
+  const body = $('#result-body');
+  body.hidden = false;
+  markStale(false);
   $('#results').hidden = false;
-  renderVerdict(d, verdict);
-  buildStrip(d);
-  renderSelected();
-  renderLegend();
-  renderNotes(d);
+  renderVerdict(plan, verdict);
+  renderCompare($('#compare'), plan, (trip) => select(trip, { animate: true }));
+  renderWhy($('#why'), plan);
+  sim.build(plan, state.selected);
+  renderSelectionViews();
+  renderLegends();
+  renderNotes(plan);
   renderMap();
   renderChart();
   reveal($('#results'));
@@ -401,15 +348,19 @@ function render() {
   sign.show(...verdict.sign);
 }
 
-function select(trip) {
-  if (trip.depart === state.selected?.depart) return;
+/** Shows another departure from data already loaded: no network, no rebuilt layers. */
+function select(trip, { animate = true } = {}) {
+  if (!state.plan || trip.depart === state.selected?.depart) return;
   state.selected = trip;
-  markSelected();
-  renderSelected();
-  state.cancelChartIntro?.();
-  state.cancelChartIntro = null;
-  animateFogChart($('#chart'), state.data, trip, { selectedOnly: true });
-  state.map?.show(state.data, trip);
+  state.highlight = null;
+  sim.mark(trip);
+  sim.reveal(trip);
+  renderSelectionViews();
+  cancelChart();
+  if (animate) animateFogChart($('#chart'), state.plan, trip, { selectedOnly: true });
+  else drawFogChart($('#chart'), state.plan, trip);
+  state.map?.highlight(null);
+  state.map?.show(state.plan, trip);
 }
 
 // ---------- wiring ----------
@@ -424,7 +375,7 @@ function watchChartWidth() {
     width = next;
     window.clearTimeout(timer);
     timer = window.setTimeout(() => {
-      if (state.data) redrawFogChart($('#chart'), state.data, state.selected);
+      if (state.plan) redrawFogChart($('#chart'), state.plan, state.selected, state.highlight);
     }, 120);
   }).observe(box);
 }
@@ -456,6 +407,21 @@ function wireControls() {
     swap.classList.toggle('is-spun');
   });
 
+  $('#arriveBy').addEventListener('input', describeArriveBy);
+  $('#buffer').addEventListener('change', describeArriveBy);
+  $('#clear-arrive').addEventListener('click', () => {
+    $('#arriveBy').value = '';
+    $('#buffer').value = '0';
+    describeArriveBy();
+    $('#arriveBy').focus();
+  });
+
+  const retry = () => {
+    if (state.lastParams) runPlan(state.lastParams);
+  };
+  $('#retry').addEventListener('click', retry);
+  $('#retry-results').addEventListener('click', retry);
+
   $('#plan-form').addEventListener('submit', (event) => {
     event.preventDefault();
     runPlan(formParams());
@@ -471,7 +437,7 @@ function init() {
   // Axis labels use Geist Mono; redraw once it has loaded.
   document.fonts?.ready.then(() => {
     resetFogChartCache();
-    if (state.data) redrawFogChart($('#chart'), state.data, state.selected);
+    if (state.plan) redrawFogChart($('#chart'), state.plan, state.selected, state.highlight);
   });
 
   const params = new URLSearchParams(location.search);

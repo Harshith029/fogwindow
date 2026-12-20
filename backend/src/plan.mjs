@@ -1,10 +1,13 @@
 import { createHash } from 'node:crypto';
-import { cached } from './cache.mjs';
+import { UNLIMITED } from './budget.mjs';
+import { cached as defaultCached } from './cache.mjs';
 import { UserError } from './errors.mjs';
-import { planDepartures, round1, samplePolyline, stretchLengths } from './fog.mjs';
+import { normalizeKm, planDepartures, round1, samplePolyline, stretchLengths } from './fog.mjs';
+import { stabilityFor } from './scenarios.mjs';
 import { forecastGrid, geocode, route } from './sources.mjs';
-import { istDateString, istMidnightTs, SECONDS_PER_DAY } from './time.mjs';
+import { istClock, istDateString, istMidnightTs, SECONDS_PER_DAY } from './time.mjs';
 import { parsePlanQuery } from './validate.mjs';
+import { departureWindow, resolveDeadline } from './window.mjs';
 
 const MAX_ROUTE_KM = 1500;
 const MIN_ROUTE_KM = 1;
@@ -20,6 +23,10 @@ const TTL = Object.freeze({
   liveWeather: 30 * 60,
   replayWeather: 30 * SECONDS_PER_DAY,
 });
+const FORECAST_SOURCE = Object.freeze({
+  live: 'open-meteo-forecast',
+  replay: 'open-meteo-historical-forecast',
+});
 
 const coordKey = (p) => `${p.lat.toFixed(3)},${p.lon.toFixed(3)}`;
 const round4 = (n) => Math.round(n * 1e4) / 1e4;
@@ -34,82 +41,63 @@ function thinGeometry(coords) {
   return kept.map((c) => [round4(c.lat), round4(c.lon)]);
 }
 
-function plannedDeparture(input, baseDate, nowTs, notes) {
-  const planned = istMidnightTs(baseDate) + input.dayOffset * SECONDS_PER_DAY + input.leaveMinutes * 60;
-  if (planned >= nowTs) return planned;
-  notes.push('That departure time has already passed, so the plan starts from the next half hour.');
-  return Math.ceil(nowTs / HALF_HOUR) * HALF_HOUR;
+/**
+ * Checkpoints every ~20 km, with km rescaled to the router's road distance so the
+ * last checkpoint is at route.distanceKm and clear-road time equals its duration.
+ */
+export function roadCheckpoints(road) {
+  const stepKm = Math.min(MAX_STEP_KM, Math.max(MIN_STEP_KM, road.distanceKm / TARGET_POINTS));
+  const points = normalizeKm(samplePolyline(road.coords, stepKm).points, road.distanceKm);
+  return {
+    points,
+    stretches: stretchLengths(points),
+    baseSpeedKmh: road.distanceKm / (road.durationSec / 3600),
+  };
 }
 
-/**
- * Plan a trip: geocode, route, sample the road every ~20 km, fetch hourly fog
- * for each point, then score every departure in the user's flexible window.
- */
-export async function planTrip(query, realNow = Math.floor(Date.now() / 1000)) {
-  const input = parsePlanQuery(query, realNow);
-  const isReplay = input.mode === 'replay';
-  const baseDate = isReplay ? input.replayDate : istDateString(realNow);
-  const nowTs = isReplay ? istMidnightTs(baseDate) + REPLAY_NOW_HOUR * 3600 : realNow;
-  const notes = [];
-
-  const [fromRes, toRes] = await Promise.all([
-    cached(`geo#${input.from.toLowerCase()}`, TTL.geocode, () => geocode(input.from)),
-    cached(`geo#${input.to.toLowerCase()}`, TTL.geocode, () => geocode(input.to)),
-  ]);
-  const from = fromRes.value;
-  const to = toRes.value;
-
-  const routeRes = await cached(
-    `route#${coordKey(from)}>${coordKey(to)}`,
-    TTL.route,
-    () => route(from, to),
-    (r) => r.source === 'osrm',
-  );
-  const road = routeRes.value;
+function checkRoad(road) {
   if (!(road.distanceKm > MIN_ROUTE_KM) || !(road.durationSec > 0)) {
     throw new UserError('From and To are the same place. Pick two different towns.');
   }
   if (road.distanceKm > MAX_ROUTE_KM) {
     throw new UserError(`That trip is ${Math.round(road.distanceKm)} km. FogWindow plans drives up to ${MAX_ROUTE_KM} km.`);
   }
-  if (road.source !== 'osrm') {
-    notes.push('The road router was unavailable, so this uses a straight-line estimate of your route.');
+}
+
+function planNotes({ requestedTs, plan, deadline }) {
+  const notes = [];
+  if (plan.planned.depart !== requestedTs) {
+    notes.push(`That departure time has already passed, so the plan starts from ${istClock(plan.planned.depart)}.`);
   }
+  if (!plan.planned.complete) {
+    notes.push('Part of your planned drive is beyond the forecast, so it shows as unknown.');
+  }
+  if (plan.candidates.length === 0) {
+    notes.push('No departure in your window is fully covered by the forecast yet, so there is no recommendation.');
+  } else if (deadline && plan.earliestArrival) {
+    notes.push(
+      `No departure in your window arrives by ${istClock(deadline.latestArrival)}. ` +
+        `The earliest arrival is ${istClock(plan.earliestArrival.arrive)}, leaving ${istClock(plan.earliestArrival.depart)}.`,
+    );
+  }
+  return notes;
+}
 
-  const stepKm = Math.min(MAX_STEP_KM, Math.max(MIN_STEP_KM, road.distanceKm / TARGET_POINTS));
-  const { points, totalKm } = samplePolyline(road.coords, stepKm);
-  const stretches = stretchLengths(points);
-  const baseSpeedKmh = totalKm / (road.durationSec / 3600);
-
-  const weatherKey = isReplay
-    ? `wx#replay#${baseDate}#${pointsHash(points)}`
-    : `wx#live#${Math.floor(realNow / HALF_HOUR)}#${pointsHash(points)}`;
-  const weatherRes = await cached(
-    weatherKey,
-    isReplay ? TTL.replayWeather : TTL.liveWeather,
-    () => forecastGrid(points, { mode: input.mode, replayDate: input.replayDate }),
+/** Fog plan for already-fetched inputs. Pure: no network, no clock. */
+export function scorePlan({ grid, road, points, stretches, baseSpeedKmh, requestedTs, flexHours, nowTs, deadline }) {
+  const latestArrival = deadline?.latestArrival ?? null;
+  const plan = planDepartures({ grid, stretches, baseSpeedKmh, plannedTs: requestedTs, flexHours, nowTs, latestArrival });
+  const recommendations = {
+    original: plan.planned.depart,
+    lowestExposure: plan.best?.depart ?? null,
+    withinDeadline: plan.withinDeadline?.depart ?? null,
+    earliestArrival: plan.earliestArrival?.depart ?? null,
+  };
+  const stability = stabilityFor(
+    [recommendations.original, recommendations.withinDeadline, recommendations.lowestExposure],
+    { grid, stretches, baseSpeedKmh, pointKm: points.map((p) => p.km), latestArrival },
   );
-  const grid = weatherRes.value;
-
-  const plannedTs = plannedDeparture(input, baseDate, nowTs, notes);
-  const plan = planDepartures({
-    grid,
-    stretches,
-    baseSpeedKmh,
-    plannedTs,
-    flexHours: input.flexHours,
-    nowTs,
-  });
-  if (plan.planned.unknownKm > 0) {
-    notes.push('Part of your planned drive is beyond the 3-day forecast, so it shows as unknown.');
-  }
-
   return {
-    mode: input.mode,
-    replayDate: input.replayDate,
-    now: nowTs,
-    from,
-    to,
     route: {
       source: road.source,
       distanceKm: round1(road.distanceKm),
@@ -121,8 +109,70 @@ export async function planTrip(query, realNow = Math.floor(Date.now() / 1000)) {
     planned: plan.planned,
     best: plan.best,
     candidates: plan.candidates,
+    incomplete: plan.incomplete,
+    notes: planNotes({ requestedTs, plan, deadline }),
+    recommendations,
+    stability,
+  };
+}
+
+/**
+ * Plan a trip: geocode, route, sample the road every ~20 km, fetch hourly fog
+ * for each point, then score every departure in the user's flexible window.
+ * deps: { budget } caps upstream waits (see budget.mjs); { cached } swaps the cache.
+ */
+export async function planTrip(query, realNow = Math.floor(Date.now() / 1000), deps = {}) {
+  const { budget = UNLIMITED, cached = defaultCached } = deps;
+  const input = parsePlanQuery(query, realNow);
+  const isReplay = input.mode === 'replay';
+  const baseDate = isReplay ? input.replayDate : istDateString(realNow);
+  const nowTs = isReplay ? istMidnightTs(baseDate) + REPLAY_NOW_HOUR * 3600 : realNow;
+  const requestedTs = istMidnightTs(baseDate) + input.dayOffset * SECONDS_PER_DAY + input.leaveMinutes * 60;
+  // Both checks need no network, so a past window fails fast.
+  const window = departureWindow({ requestedTs, flexHours: input.flexHours, nowTs });
+  const deadline = resolveDeadline({
+    requestedTs,
+    leaveMinutes: input.leaveMinutes,
+    arriveByMinutes: input.arriveByMinutes,
+    bufferMin: input.bufferMin,
+  });
+
+  const [fromRes, toRes] = await Promise.all([
+    cached(`geo#${input.from.toLowerCase()}`, TTL.geocode, () => geocode(input.from, { budget })),
+    cached(`geo#${input.to.toLowerCase()}`, TTL.geocode, () => geocode(input.to, { budget })),
+  ]);
+  const from = fromRes.value;
+  const to = toRes.value;
+
+  const routeRes = await cached(`route#${coordKey(from)}>${coordKey(to)}`, TTL.route, () => route(from, to, { budget }), {
+    shouldStore: (r) => r.source === 'osrm',
+  });
+  const road = routeRes.value;
+  checkRoad(road);
+  const { points, stretches, baseSpeedKmh } = roadCheckpoints(road);
+
+  const weatherKey = isReplay
+    ? `wx#replay#${baseDate}#${pointsHash(points)}`
+    : `wx#live#${Math.floor(realNow / HALF_HOUR)}#${pointsHash(points)}`;
+  const weatherRes = await cached(weatherKey, isReplay ? TTL.replayWeather : TTL.liveWeather, () =>
+    forecastGrid(points, { mode: input.mode, replayDate: input.replayDate, nowTs: realNow, budget }),
+  );
+  // fetchedAt travels inside cached items; items cached before it existed have none.
+  const { fetchedAt = null, ...grid } = weatherRes.value;
+
+  const scored = scorePlan({ grid, road, points, stretches, baseSpeedKmh, requestedTs, flexHours: input.flexHours, nowTs, deadline });
+  return {
+    mode: input.mode,
+    replayDate: input.replayDate,
+    now: nowTs,
+    from,
+    to,
+    ...scored,
     flexHours: input.flexHours,
-    notes,
     cache: { route: routeRes.cache, weather: weatherRes.cache },
+    requestedDepart: requestedTs,
+    window,
+    deadline,
+    forecast: { fetchedAt, source: FORECAST_SOURCE[input.mode], cached: weatherRes.cache === 'hit' },
   };
 }

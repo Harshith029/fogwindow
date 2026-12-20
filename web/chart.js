@@ -1,24 +1,30 @@
 /**
  * Time–space fog chart drawn as an LED dot matrix: distance runs across, time runs down.
- * Lit dots are forecast fog; the coloured lines are drives moving through it.
+ * Lit dots are forecast fog, grey rings are hours with no forecast; the lines are drives through it.
  */
-import { IST_OFFSET_SECONDS, LEVELS, fmtClock, fmtShortDay, prefersReducedMotion } from './dom.js';
+import { IST_OFFSET_SECONDS, LEVELS, fmtClock, fmtShortDay, prefersReducedMotion } from './dom.js?v=6';
 
 export const TRIP_STYLES = Object.freeze({
   planned: Object.freeze({ color: '#ff5a5f', dash: [6, 5], width: 2.25, glow: 0, label: 'Your planned drive' }),
-  best: Object.freeze({ color: '#3ddc97', dash: [], width: 3, glow: 12, label: 'Best window' }),
+  best: Object.freeze({ color: '#3ddc97', dash: [], width: 3, glow: 12, label: 'Recommended start' }),
   selected: Object.freeze({ color: '#ffb224', dash: [2, 5], width: 2.5, glow: 6, label: 'Selected departure' }),
 });
 
 const DOT_GAP = 7;
 const DOT_RADIUS = 2.1;
 const UNLIT_ALPHA = 0.07;
+const UNKNOWN_RING = 'rgba(138, 147, 166, 0.55)';
 const PAD = Object.freeze({ left: 56, right: 14, top: 12, bottom: 32 });
 const AXIS_FONT = '500 11px "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace';
+const LABEL_GAP_PX = 14;
+const MIN_ROW_GAP_PX = 22;
+const KM_STEPS = Object.freeze([5, 10, 20, 25, 50, 100, 200, 250, 500, 1000]);
+const HOUR_STEPS = Object.freeze([1, 2, 3, 4, 6, 12, 24]);
 const DRAW_MS = 1400;
 const HOUR = 3600;
 const TAU = Math.PI * 2;
 const easeInOutCubic = (t) => (t < 0.5 ? 4 * t ** 3 : 1 - (-2 * t + 2) ** 3 / 2);
+const isLevel = (v) => Number.isInteger(v) && v >= 0 && v < LEVELS.length;
 
 let frame = 0;
 let baseCache = { data: null, key: '', layer: null };
@@ -30,8 +36,9 @@ function layout(canvas, data) {
   const width = Math.max(280, Math.round(canvas.parentElement.clientWidth));
   const height = Math.max(320, Math.min(560, Math.round(width * 0.8)));
   const trips = [data.planned, ...data.candidates];
-  const t0 = Math.max(data.grid.start, Math.min(...trips.map((t) => t.depart)) - HOUR);
-  const t1 = Math.min(data.grid.start + data.grid.hours * HOUR, Math.max(...trips.map((t) => t.arrive)) + HOUR);
+  // Not clamped to the forecast grid: hours outside it are drawn as "no forecast".
+  const t0 = Math.min(...trips.map((t) => t.depart)) - HOUR;
+  const t1 = Math.max(...trips.map((t) => t.arrive)) + HOUR;
   if (!(t1 > t0)) return null;
   const kmMax = data.points[data.points.length - 1].km || 1;
   const plot = { x: PAD.left, y: PAD.top, w: width - PAD.left - PAD.right, h: height - PAD.top - PAD.bottom };
@@ -52,6 +59,7 @@ function drawDots(ctx, data, geo) {
   const rows = Math.max(1, Math.floor(plot.h / DOT_GAP));
   const x0 = plot.x + (plot.w - (cols - 1) * DOT_GAP) / 2;
   const y0 = plot.y + (plot.h - (rows - 1) * DOT_GAP) / 2;
+  const step = grid.step || HOUR;
 
   const stretchOfColumn = [];
   for (let c = 0, s = 0; c < cols; c += 1) {
@@ -60,17 +68,19 @@ function drawDots(ctx, data, geo) {
     stretchOfColumn.push(s);
   }
 
-  // One path per brightness keeps this to five fills instead of thousands.
+  // One path per brightness keeps this to a handful of fills instead of thousands.
   const lit = LEVELS.map(() => new Path2D());
   const unlit = new Path2D();
+  const unknown = new Path2D();
   for (let r = 0; r < rows; r += 1) {
     const cy = y0 + r * DOT_GAP;
-    const hour = Math.floor((t0 + ((cy - plot.y) / plot.h) * (t1 - t0) - grid.start) / HOUR);
-    const inGrid = hour >= 0 && hour < grid.hours;
+    const slot = Math.floor((t0 + ((cy - plot.y) / plot.h) * (t1 - t0) - grid.start) / step);
+    const inGrid = slot >= 0 && slot < grid.hours;
     for (let c = 0; c < cols; c += 1) {
       const cx = x0 + c * DOT_GAP;
-      const level = inGrid ? Math.min(LEVELS.length - 1, grid.levels[stretchOfColumn[c]]?.[hour] ?? 0) : 0;
-      const path = level > 0 ? lit[level] : unlit;
+      const raw = inGrid ? grid.levels[stretchOfColumn[c]]?.[slot] : null;
+      // Unknown stays unknown: a missing value is never drawn as clear.
+      const path = !isLevel(raw) ? unknown : raw > 0 ? lit[raw] : unlit;
       path.moveTo(cx + DOT_RADIUS, cy);
       path.arc(cx, cy, DOT_RADIUS, 0, TAU);
     }
@@ -81,6 +91,9 @@ function drawDots(ctx, data, geo) {
     ctx.fillStyle = `rgba(237, 239, 243, ${LEVELS[level].dot})`;
     ctx.fill(lit[level]);
   }
+  ctx.strokeStyle = UNKNOWN_RING;
+  ctx.lineWidth = 0.9;
+  ctx.stroke(unknown);
 }
 
 function hairline(ctx, x1, y1, x2, y2) {
@@ -90,6 +103,16 @@ function hairline(ctx, x1, y1, x2, y2) {
   ctx.stroke();
 }
 
+/** The smallest step whose labels, measured in the axis font, keep a clear gap between them. */
+function kmStepFor(ctx, kmMax, plotW) {
+  const widest = ctx.measureText(`${Math.round(kmMax)} km`).width;
+  return KM_STEPS.find((step) => (step / kmMax) * plotW >= widest + LABEL_GAP_PX) ?? KM_STEPS[KM_STEPS.length - 1];
+}
+
+function hourStepFor(spanSeconds, plotH) {
+  return HOUR_STEPS.find((h) => ((h * HOUR) / spanSeconds) * plotH >= MIN_ROW_GAP_PX) ?? 24;
+}
+
 function drawAxes(ctx, geo) {
   const { plot, t0, t1, kmMax, x, y } = geo;
   ctx.font = AXIS_FONT;
@@ -97,9 +120,8 @@ function drawAxes(ctx, geo) {
   ctx.strokeStyle = 'rgba(237, 239, 243, 0.07)';
   ctx.lineWidth = 1;
 
-  // Time ticks on whole IST hours; midnight shows the date instead.
-  const spanHours = (t1 - t0) / HOUR;
-  const everyHours = spanHours > 30 ? 4 : spanHours > 16 ? 3 : 2;
+  // Time ticks on whole IST hours, spaced so labels never touch; midnight shows the date instead.
+  const everyHours = hourStepFor(t1 - t0, plot.h);
   const firstTick = Math.ceil((t0 + IST_OFFSET_SECONDS) / HOUR) * HOUR - IST_OFFSET_SECONDS;
   ctx.textAlign = 'right';
   ctx.textBaseline = 'middle';
@@ -107,17 +129,25 @@ function drawAxes(ctx, geo) {
     const istHour = ((ts + IST_OFFSET_SECONDS) / HOUR) % 24;
     if (istHour % everyHours !== 0) continue;
     const yy = Math.round(y(ts)) + 0.5;
+    if (yy < plot.y + 4 || yy > plot.y + plot.h - 4) continue;
     hairline(ctx, plot.x, yy, plot.x + plot.w, yy);
     ctx.fillText(istHour === 0 ? fmtShortDay(ts) : fmtClock(ts), plot.x - 8, yy);
   }
 
-  const kmStep = kmMax > 600 ? 100 : kmMax > 250 ? 50 : kmMax > 60 ? 25 : 10;
+  const kmStep = kmStepFor(ctx, kmMax, plot.w);
   ctx.textBaseline = 'top';
+  let lastRight = -Infinity;
   for (let km = 0; km <= kmMax; km += kmStep) {
     const xx = Math.round(x(km)) + 0.5;
     hairline(ctx, xx, plot.y, xx, plot.y + plot.h);
-    ctx.textAlign = xx > plot.x + plot.w - 24 ? 'right' : 'center';
-    ctx.fillText(`${km} km`, xx, plot.y + plot.h + 10);
+    const label = `${km} km`;
+    const w = ctx.measureText(label).width;
+    const alignRight = xx + w / 2 > plot.x + plot.w;
+    const left = alignRight ? xx - w : xx - w / 2;
+    if (left < lastRight + 6) continue;
+    ctx.textAlign = alignRight ? 'right' : 'center';
+    ctx.fillText(label, xx, plot.y + plot.h + 10);
+    lastRight = left + w;
   }
 }
 
@@ -204,11 +234,28 @@ function drawTrip(ctx, vertices, style, progress) {
   ctx.restore();
 }
 
+/** A stretch picked in the fog timeline: its km band, and a box where the drive crosses it. */
+function drawHighlight(ctx, geo, h) {
+  if (!h) return;
+  const x1 = geo.x(h.fromKm);
+  const x2 = geo.x(h.toKm);
+  const y1 = geo.y(h.enter);
+  const y2 = geo.y(h.exit);
+  ctx.save();
+  ctx.fillStyle = 'rgba(255, 178, 36, 0.08)';
+  ctx.fillRect(x1, geo.plot.y, Math.max(2, x2 - x1), geo.plot.h);
+  ctx.strokeStyle = 'rgba(255, 178, 36, 0.95)';
+  ctx.lineWidth = 1.5;
+  ctx.setLineDash([4, 3]);
+  ctx.strokeRect(x1, Math.min(y1, y2) - 5, Math.max(2, x2 - x1), Math.abs(y2 - y1) + 10);
+  ctx.restore();
+}
+
 /**
  * Paints one frame. `progress` (0..1) is how much of each drive is drawn; with
- * `selectedOnly`, the planned and best drives are drawn in full and only the selection animates.
+ * `selectedOnly`, the planned and recommended drives are drawn in full and only the selection animates.
  */
-function paint(canvas, data, selected, progress, selectedOnly) {
+function paint(canvas, data, selected, { progress = 1, selectedOnly = false, highlight = null } = {}) {
   const geo = layout(canvas, data);
   if (!geo) return;
   const pixelWidth = Math.round(geo.width * geo.dpr);
@@ -228,45 +275,47 @@ function paint(canvas, data, selected, progress, selectedOnly) {
   ctx.beginPath();
   ctx.rect(geo.plot.x, geo.plot.y, geo.plot.w, geo.plot.h);
   ctx.clip();
+  drawHighlight(ctx, geo, highlight);
   const mainProgress = selectedOnly ? 1 : progress;
+  const recommended = data.recommended ?? data.best;
   drawTrip(ctx, tripVertices(data.planned, data, geo), TRIP_STYLES.planned, mainProgress);
-  if (data.best) drawTrip(ctx, tripVertices(data.best, data, geo), TRIP_STYLES.best, mainProgress);
-  const isExtra = selected && selected.depart !== data.planned.depart && selected.depart !== data.best?.depart;
+  if (recommended) drawTrip(ctx, tripVertices(recommended, data, geo), TRIP_STYLES.best, mainProgress);
+  const isExtra = selected && selected.depart !== data.planned.depart && selected.depart !== recommended?.depart;
   if (isExtra) drawTrip(ctx, tripVertices(selected, data, geo), TRIP_STYLES.selected, progress);
   ctx.restore();
 }
 
 /** Stops the running drive animation, so an earlier plan can't keep painting over a newer one. */
-function stopAnimation() {
+export function stopFogChart() {
   cancelAnimationFrame(frame);
   frame = 0;
 }
 
-/** Draws the chart at once, ending any animation that is still drawing an earlier plan. */
-export function drawFogChart(canvas, data, selected, progress = 1, selectedOnly = false) {
-  stopAnimation();
-  paint(canvas, data, selected, progress, selectedOnly);
+/** Draws the chart at once, ending any animation that is still running. */
+export function drawFogChart(canvas, data, selected, opts = {}) {
+  stopFogChart();
+  paint(canvas, data, selected, opts);
 }
 
 /** Draws the drives in over time, like headlights moving through the fog. */
-export function animateFogChart(canvas, data, selected, { selectedOnly = false } = {}) {
-  stopAnimation();
+export function animateFogChart(canvas, data, selected, { selectedOnly = false, highlight = null } = {}) {
+  stopFogChart();
   if (prefersReducedMotion()) {
-    paint(canvas, data, selected, 1, false);
+    paint(canvas, data, selected, { highlight });
     return;
   }
   const started = performance.now();
   const tick = (now) => {
     const t = Math.min(1, (now - started) / DRAW_MS);
-    paint(canvas, data, selected, easeInOutCubic(t), selectedOnly);
+    paint(canvas, data, selected, { progress: easeInOutCubic(t), selectedOnly, highlight });
     frame = t < 1 ? requestAnimationFrame(tick) : 0;
   };
   frame = requestAnimationFrame(tick);
 }
 
 /** Redraws in full, unless an animation is running (it re-measures on every frame anyway). */
-export function redrawFogChart(canvas, data, selected) {
-  if (!frame) paint(canvas, data, selected, 1, false);
+export function redrawFogChart(canvas, data, selected, highlight = null) {
+  if (!frame) paint(canvas, data, selected, { highlight });
 }
 
 /** Drops the cached dot layer, e.g. once the web fonts for the axis labels arrive. */

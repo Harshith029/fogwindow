@@ -7,6 +7,7 @@
 import { readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { budgetFromContext } from './budget.mjs';
 import { UserError } from './errors.mjs';
 import { planTrip } from './plan.mjs';
 import { UpstreamError } from './sources.mjs';
@@ -77,18 +78,24 @@ async function serveStatic(path) {
   }
 }
 
-export async function handler(event) {
+const UPSTREAM_MESSAGE = 'The weather or road service did not answer in time. Please try again in a minute.';
+
+/** Lambda handler. context (optional locally) sets the time budget for upstream calls. */
+export async function handler(event, context) {
   const path = event?.rawPath || '/';
   const started = Date.now();
   try {
     if (path === '/api/health') return json(200, { ok: true, data: { status: 'ok' } });
     if (path === '/api/plan') {
-      const data = await planTrip(event.queryStringParameters || {});
+      const budget = budgetFromContext(context);
+      const data = await planTrip(event.queryStringParameters || {}, undefined, { budget });
       console.log(JSON.stringify({
         msg: 'plan',
         mode: data.mode,
         km: data.route.distanceKm,
         candidates: data.candidates.length,
+        incomplete: data.incomplete.length,
+        deadline: data.deadline !== null,
         cache: data.cache,
         ms: Date.now() - started,
       }));
@@ -99,10 +106,7 @@ export async function handler(event) {
     if (err instanceof UserError) return json(400, { ok: false, error: err.message });
     console.error(JSON.stringify({ msg: 'request_failed', path, error: err.message, stack: err.stack }));
     if (err instanceof UpstreamError) {
-      return json(502, {
-        ok: false,
-        error: 'The weather or road service did not answer in time. Please try again in a minute.',
-      });
+      return json(err.status, { ok: false, error: err.userMessage ?? UPSTREAM_MESSAGE });
     }
     return json(500, { ok: false, error: 'Something went wrong on our side. Please try again.' });
   }
