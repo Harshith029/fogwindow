@@ -1,50 +1,44 @@
-# FogWindow demo video script (target 2:45, hard limit 3:00)
+# FogWindow demo film (2:45, limit 3:00)
 
-Record the browser at 1280×720 or larger. Open the live URL in one tab. In a second tab have the AWS Console on the CloudFormation stack `fogwindow`, the Lambda function and the DynamoDB table. Speak slowly. Every line below is a real result FogWindow produced.
+The film opens on the answer, shows the live app, the AWS stack and a measured request, then the evaluation and the limits. Every number on screen and in the narration comes from the live app, its API or [`EVALUATION.md`](EVALUATION.md); the second table says where. Replays use archived forecasts, so their fog figures are modelled, not observed, and the film says so on screen.
 
----
+## Script
 
-**0:00–0:20 · The moment**
-*On screen: the FogWindow home page.*
-> "It's 10 PM and you're driving your family from Delhi to Lucknow tomorrow for a wedding. Everyone says leave at 5 AM to beat the traffic. In late December that's exactly when dense fog sits on the expressways, and every year the headlines are the same: pile-ups in fog."
+| Time | Chapter | On screen | Narration |
+|---|---|---|---|
+| 0:00 | Cold open | The 30 Dec 2025 replay of Delhi → Lucknow as three lit rows (5:00, 7:30 and 10:30) with dense fog and arrival against a 3:00 PM wedding, labelled "archived forecast replay, all figures modelled" | A family drive, Delhi → Lucknow, for a wedding at 3 PM. Leave at 5:00 AM, and you'd spend over 5 hours in dense fog. Wait till 10:30, and the dense fog is gone, but you miss the wedding. With FogWindow, you see the middle ground: 7:30. About half the dense fog, and there by 2:45 PM. |
+| 0:19 | 01 The problem | Three fog headlines from December 2025, the ones linked in the README | Every winter, dense fog blankets North India's highways at dawn, and it doesn't clear everywhere at once. What matters is the fog where you'll be, when you get there. So people guess: leave after 9. |
+| 0:32 | 02 FogWindow | The name, the tagline and a bar for every start time | FogWindow replaces the guess. It simulates every departure on your real route, and ranks them by fog. For families, commuters, school buses and truckers. |
+| 0:42 | 03 Demo | A screen recording of the live app on the replay, with labels: the 25 bars; 10:30 with no dense fog, arriving 4:07 PM; 9:00 with 71 km, arriving 3:27 PM; "arrive by 3:00 PM" under *More options*; the 7:30 verdict, cards and "why"; the slider moving the chart, map and fog timeline; the time-and-distance chart; the what-if panel. Then the live forecast for Delhi → Agra on a phone-sized screen | Here's that trip, replayed from archived forecasts. Each bar is a departure, half an hour apart. Taller and redder means more fog. 10:30 has zero dense fog, but arrives at 4:07 PM. And the leave-after-9 rule? 71 km of dense fog, and still late. Set "arrive by 3 PM", and FogWindow picks 7:30, and explains why. Drag the slider, and the map, chart and fog timeline update instantly. Here's the whole picture: distance across, time down. The bright band is fog, and 5 AM drives straight through it. Then it stress-tests that pick. Only 2 of 7 what-ifs still make 3 o'clock. If fog lingers an hour, you arrive at 3:21 PM. And it works live, on any phone, with no sign-up. |
+| 1:26 | 04 How it works | The real 487 km route with its 25 check-points, a simulated 5:00 drive slowing down in fog, and the IMD fog levels with the share of speed assumed in each | Under the hood: OSRM routes the trip, with a checkpoint every 20 km. Each gets an hourly visibility forecast from Open-Meteo, mapped to IMD fog levels, and the simulated drive slows down in fog. |
+| 1:39 | 05 Built on AWS | Browser → API Gateway → Lambda → DynamoDB, the cache expiry times, OSRM and Open-Meteo outside AWS, the SAM template around the stack and the two-action IAM policy | It all runs serverless on AWS, in Mumbai. API Gateway takes every request, throttled at 10 a second. Lambda, on Graviton, plans each trip, and DynamoDB caches routes and forecasts, each with its own expiry. One SAM template deploys the lot, with a least-privilege role. |
+| 1:59 | 05 Live proof | The same live request made twice: cache misses and 1,287 ms in Lambda, then cache hits and 27 ms | A live request on a brand-new road misses both caches: 1.3 seconds in Lambda. Ask again, and both hit DynamoDB: 27 milliseconds. |
+| 2:09 | 06 Does it hold up? | An 8 × 10 grid of route-dates coloured by dense fog, first for the planned start and then for FogWindow's pick, and the dense-fog totals for the planned start, leaving at 9:00 and the pick | Does it hold up? We replayed 8 routes on 10 winter mornings: 2,000 departures. The usual start met dense fog on 53 of 80 trips. FogWindow's pick cut those dense-fog km by 98%, arriving a median 2 h 51 min later. |
+| 2:25 | 07 What we learned | The replay's fog as a grid of dots, distance across and time down, with the 5:00, 7:30 and 10:30 drives drawn through it, and the limits | What we learned: fog is a time and distance problem, not a map problem. It's a planning aid built on forecasts, not a guarantee. Always drive to the conditions. Next: morning fog alerts, and Hindi. |
+| 2:38 | Outro | Name, tagline, live URL, repo, team and data credits | FogWindow. Leave when the fog lifts, on your route. |
 
-**0:20–0:40 · The problem**
-> "The best advice drivers get is a rule of thumb, like 'leave after 9'. But fog doesn't lift everywhere at once. A 500 km drive crosses several fog banks, each at a different hour, and a weather app only shows the fog where you are right now."
+## Where the numbers come from
 
-**0:40–1:35 · The demo: a real foggy night (replay)**
-*In the planner, click the "Replay 30 Dec 2025" switch. Keep Delhi → Lucknow, Tomorrow, 05:00 AM, ± 6 hours, and click "Find my fog window". The LED sign spells out each step while it works, then the answer appears.*
-> "This replays the real archived forecast for the night of 29 December 2025. If you'd left at 5 AM, you'd have driven 253 kilometres in dense fog, over eight and a half hours on the road. FogWindow says leave at 10:30 instead: zero kilometres of fog, and only five and a half hours of driving, because fog slows you down."
+| What the film says | Source |
+|---|---|
+| 5:00 start: 254 km of dense fog (5 h 52 min of driving in it), arrive 1:33 PM | Live API, replay of the forecast issued 29 Dec 2025 for 30 Dec: Delhi → Lucknow, 05:00, ±6 h. The time in fog sums the stretches at levels 3 and 4 from the 5:00 departure's `levels` and `offsets` |
+| 7:30: 132 km dense, arrive 2:45 PM. 10:30: none, arrive 4:07 PM. 9:00: 71 km, arrive 3:27 PM | The same request with `arriveBy=15:00`; its `recommendations.withinDeadline` is 7:30 |
+| 2 of 7 what-ifs arrive by 3:00 PM; fog lingering 1 h means arriving 3:21 PM with 193 km dense | The app's "What if the day doesn't go to plan?" panel for that request |
+| Delhi → Agra live: leave 9:00 instead of 7:00, dense fog 107 → 77 km, arrive 12:38 PM on 22 Dec | The live forecast as recorded on the morning of 21 Dec. Live answers change every hour |
+| 1,287 ms with both caches missing, 27 ms with both hitting | Two live requests for Agra → Kanpur at 05:24 IST on 21 Dec; the Lambda REPORT lines in CloudWatch Logs show 1286.99 ms and 26.93 ms |
+| 2,000 departures; 53 of 80; 6,222, 1,852 and 126 km; −98%; a median 2 h 51 min later | [`EVALUATION.md`](EVALUATION.md) and `eval/results.json` |
 
-*Scroll to "Every start time" and point at the columns.*
-> "Every column is a departure time. Tall and red means lots of fog on your route, short and green means little. You can see the fog lifting through the morning: here's your 5 AM plan, and here's the best window."
+## Rules for any re-cut
 
-*Scroll to the chart.*
-> "This is the part no weather app shows. Distance runs left to right, time runs down. Every lit dot is forecast fog, so the bright band is the fog bank. The red dashed line is the 5 AM drive cutting straight through it. The green line is FogWindow's pick, passing under it."
+- Under 3:00, on YouTube (public or unlisted), and checked signed out before the link goes into the form.
+- Replays are archived forecasts: say "modelled" or "archived forecast", never observed fog. What-ifs are re-runs of one forecast, not probabilities.
+- No account IDs, ARNs or keys on screen.
+- No "safest", "guaranteed" or "road clear": FogWindow recommends the lowest forecast fog.
 
-*Click the 07:00 column, then show the map.*
-> "Pick any other time and the map colours each stretch by the fog you'd meet there."
+## Recording it again by hand
 
-*Scroll to "Real nights" and click "Replay this morning" on the Noida → Gurugram card. Use the card, not the chip: the card also sets 7:00, while the chip changes only From and To.*
-> "And this isn't only for road trips. That same morning, a 7 AM office commute from Noida to Gurugram ran through dense fog for all 38 kilometres. FogWindow would have said: leave at 10:30. Millions of people make trips like this every winter morning."
+If the film can't be used, record the live app at 1280×720 or larger, browser zoom 100%, with the system's reduce-motion setting off (it switches off the page's animations). This link plans the arrive-by example straight away:
 
-**1:35–2:00 · Live, for tomorrow**
-*Scroll back up, set Delhi → Lucknow and 05:00 AM, switch to "Live forecast", click "Find my fog window".*
-> "And this is the live forecast for tomorrow morning." *Read the verdict as it appears: the live forecast updates every hour, so the numbers change.*
+https://ddb8k5861l.execute-api.ap-south-1.amazonaws.com/?from=Delhi&to=Lucknow&day=tomorrow&leave=05:00&flex=6&mode=replay&arriveBy=15:00
 
-**2:00–2:35 · Where AWS fits**
-*Show the CloudFormation stack, then the Lambda, then DynamoDB items.*
-> "FogWindow runs serverless on AWS. API Gateway takes the request and AWS Lambda does the work: it routes the trip over OpenStreetMap roads, places a check-point every 20 km, pulls the hourly visibility, humidity and wind forecast for each one, and simulates every departure in your window. DynamoDB caches routes and forecasts with a time-to-live, so repeat plans are instant. The whole stack is one CloudFormation template, with a least-privilege role and throttling to keep costs near zero."
-
-**2:35–2:50 · Close**
-> "Fog season runs into February. FogWindow is for anyone on North India's roads this winter: office commuters, school buses, families, bus operators and truckers. Next we want morning alerts for your daily commute and Hindi voice. Leave when the fog lifts on your route."
-
----
-
-## Checklist before recording
-
-- [ ] Live URL works: `/api/health` returns `{"ok":true,...}`
-- [ ] Replay Delhi → Lucknow shows "Leave at 10:30 am instead of 5:00 am"
-- [ ] Replay Noida → Gurugram (the card) shows "Leave at 10:30 am instead of 7:00 am"
-- [ ] Turn off "reduce motion" in your OS for the recording: it switches off the animations
-- [ ] Browser zoom at 100%, notifications off
-- [ ] Under 3:00 total (trim the live section if needed)
+Then follow the demo rows above: the bars, the verdict and cards, the slider, the chart, the what-if panel. For the AWS part, show the CloudFormation stack `fogwindow`, the Lambda function and the DynamoDB table in ap-south-1, with the account ID out of the frame.

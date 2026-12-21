@@ -2,7 +2,7 @@
 
 **Leave when the fog lifts on *your* route.**
 
-FogWindow tells drivers in North India's winter fog belt when to set off so they don't drive into dense fog, whether it's a 40 km office commute or a 500 km highway trip. It checks the forecast fog at every stretch of the route **at the hour the driver will actually reach it**, compares every departure time in their window, and recommends the safest one.
+FogWindow tells drivers in North India's winter fog belt when to set off so they don't drive into dense fog, whether it's a 40 km office commute or a 500 km highway trip. It checks the forecast fog at every stretch of the route **at the hour the driver will actually reach it**, compares every departure time in their window, and recommends the one with the least forecast fog. Give it a time you must arrive by, and it finds the least foggy start that still gets you there, or tells you plainly that none can.
 
 - **Live app (on AWS):** https://ddb8k5861l.execute-api.ap-south-1.amazonaws.com
 - **Try a real foggy night:** [Delhi → Lucknow, replay of 29–30 Dec 2025](https://ddb8k5861l.execute-api.ap-south-1.amazonaws.com/?from=Delhi&to=Lucknow&day=tomorrow&leave=05:00&flex=6&mode=replay&replayDate=2025-12-29)
@@ -11,11 +11,11 @@ FogWindow tells drivers in North India's winter fog belt when to set off so they
 
 ---
 
-![FogWindow home: the headline "Leave when the fog lifts. At the hour you reach it." beside the trip planner, whose LED road sign reads LEAVE 10:30 AM](docs/screenshot-hero.jpg)
+![FogWindow home: the headline "Leave when the fog lifts. At the hour you reach it." beside the trip planner, whose LED road sign reads LEAVE SMARTER](docs/screenshot-hero.jpg)
 
-| The verdict | Every start time, as an LED bar graph |
+| The verdict, for "arrive by 3:00 pm" | Every start time, with the slider |
 |---|---|
-| ![FogWindow verdict: leave at 10:30 am instead of 5:00 am, dense fog drops from 253 km to 0 km](docs/screenshot-verdict.jpg) | ![A column per departure from 11 pm to 11 am: red columns full of fog early, the 5:00 plan outlined in red, the 10:30 best outlined in green](docs/screenshot-chart.jpg) |
+| ![FogWindow verdict for the Delhi to Lucknow replay with an arrive-by time of 3:00 pm: leave at 7:30 am instead of 5:00 am, dense fog 254 km down to 132 km, arrive 2:45 pm with 14 minutes spare, above cards for your plan, the best start before the deadline and the least-fog start](docs/screenshot-verdict.jpg) | ![A column per departure from 11 pm to 11 am, red and full of fog early, with the 5:00 plan and the 7:30 pick outlined; below them the slider, the selected 7:30 drive with 132 km of dense fog, and the fog timeline for that drive](docs/screenshot-chart.jpg) |
 
 ## The problem
 
@@ -31,28 +31,49 @@ A rule of thumb can't see that fog lifts at different times in different distric
 
 ## What FogWindow does
 
-1. You enter **From**, **To**, when you plan to leave (IST), and how many hours you can shift.
+1. You enter **From**, **To**, when you plan to leave (IST) and how many hours you can shift. Under *More options* you can add a time you must **arrive by**, with an optional buffer.
 2. FogWindow routes the drive over real roads (OpenStreetMap via OSRM) and places a check-point every ~20 km.
 3. For every check-point it fetches the **hourly forecast** of visibility, humidity and wind (Open-Meteo), and turns it into **IMD fog categories**.
 4. It **simulates the drive** for every departure in your window (every 30 min), slowing down in fog, so it knows which stretch you reach at which hour.
-5. It recommends the departure with the least fog (closest to your plan among near-ties) and shows you why:
-   - a plain-language verdict, e.g. *"Leave at 10:30 am instead of 5:00 am: dense fog drops from 253 km to 0 km"*
-   - a bar for every departure time, so you can see the whole morning at a glance
-   - a **time-and-distance fog chart**: distance runs left to right, time runs downwards, fog banks are white, and your drive is a line through them
+5. It ranks the departures (least dense fog first, see [the maths](#how-the-fog-maths-works)) and shows you why:
+   - a plain-language verdict, e.g. *"Leave at 10:30 am instead of 5:00 am"*, with dense fog going from 254 km to 0 km
+   - cards that put your plan beside the recommended start, the least foggy start and, when no start is on time, the earliest arrival
+   - **why this departure**, in plain words, including what it costs in arrival time
+   - a bar for every departure and a **slider**: drag it and the chart, map and fog timeline follow the start you pick
+   - a **fog timeline** for the selected start: where on the drive you would meet fog, and at what time
+   - **what-if checks** on the recommended start: fog lingering 30 or 60 minutes longer, driving 10% or 20% slower, a 20 minute break, leaving 30 minutes late. They re-run the same forecast; they are not probabilities
+   - a **time-and-distance fog chart**: distance runs left to right, time runs downwards, and your drive is a line through the fog
    - the route on a map, coloured by the fog you'd meet on each stretch
 
 **Replay mode** re-runs a real foggy night, 29 to 30 Dec 2025, from the **archived forecast** (Open-Meteo historical forecast API), so you can see what FogWindow would have told you then.
 
 ### Real results (from real forecasts, not made up)
 
+All from the archived forecast for the foggy morning of 30 Dec 2025, as the live app shows them. Distances are modelled from the forecast, not observed fog.
+
 | Trip | Planned departure | FogWindow's pick |
 |---|---|---|
-| Delhi → Lucknow, 30 Dec 2025 (replay) | 5:00 AM: 253 km in dense fog, 8 h 34 min on the road | **10:30 AM:** 0 km of fog, 5 h 38 min on the road |
-| Delhi → Agra, 30 Dec 2025 (replay) | 6:00 AM: the whole 204 km in dense fog | **10:30 AM:** 0 km of fog |
-| Noida → Gurugram office commute, 30 Dec 2025 (replay) | 7:00 AM: all 38 km in dense fog | **10:30 AM:** no dense fog |
-| Lucknow → Kanpur, 30 Dec 2025 (replay) | 7:00 AM: all 78 km in dense fog | **10:00 AM:** 24 km dense (best within ±3 h) |
-| Delhi → Lucknow, 21 Dec 2026 (live, as of 20 Dec) | 5:00 AM: 40 km of fog | **8:30 AM:** 0 km of fog |
-| Amritsar → Delhi, 21 Dec 2026 (live, as of 20 Dec) | 5:00 AM: 58 km of fog, 19 km dense | **10:30 AM:** 0 km of fog |
+| Delhi → Lucknow | 5:00 AM: 254 km in dense fog, arrives 1:33 PM | **10:30 AM:** no fog, arrives 4:07 PM |
+| Delhi → Lucknow, must arrive by 3:00 PM | 5:00 AM: 254 km in dense fog | **7:30 AM:** 132 km in dense fog, arrives 2:45 PM with 14 min to spare. The "leave after 9" rule still meets 71 km of dense fog and arrives 3:27 PM |
+| Delhi → Agra | 6:00 AM: dense fog for 204 km, the whole route | **10:30 AM:** no fog, arrives 1 h 56 min later |
+| Noida → Gurugram office commute | 7:00 AM: dense fog for 38 km, the whole route | **11:00 AM:** no fog of any level |
+
+The same comparison over 80 archived route-dates is below, in [Does it hold up?](#does-it-hold-up).
+
+## Does it hold up?
+
+[`scripts/evaluate.mjs`](scripts/evaluate.mjs) replays **8 routes on 10 winter mornings** (Dec 2025 to Feb 2026) through the live API in replay mode, 25 start times each: **2,000 departures**. The full method, every route-date and the limits are in [`docs/EVALUATION.md`](docs/EVALUATION.md).
+
+| Start | Route-dates with dense fog | Dense fog, total |
+|---|---|---|
+| The planned start, as a user would enter it | 53 of 80 | 6,222 km |
+| Leave at 9:00, the rule of thumb | 39 of 80 | 1,852 km |
+| FogWindow's pick | 5 of 80 | 126 km |
+
+- FogWindow's pick met 98% less dense fog than the planned start, and never more on any route-date. That is expected by construction: it ranks dense fog first, in the same forecast it is scored on. It shows how much fog FogWindow's ranking can avoid, not proof that the fog was real.
+- The cost is time: it arrived a median **2 h 51 min** later than the planned start.
+- Leaving at 9:00 still met dense fog on 37 of the 53 route-dates where the planned start did.
+- All of it is archived model data (Open-Meteo Historical Forecast), not observed visibility.
 
 ## Design
 
@@ -62,7 +83,7 @@ Where things sit, and why:
 
 - **Answer first.** The planner sits beside the headline, above the fold, so a first-time visitor can act within seconds. The result opens with one big lit time ("10:30 AM"), and the reasons follow underneath: headline, then numbers, then the strip, chart and map (progressive disclosure).
 - **Fewer choices.** Eight one-tap route chips and three "real nights" mean nobody has to type to see the idea work. Each real night replays an archived forecast in one click.
-- **Show the loss you avoid.** "253 km less dense fog" counts up, and your original plan stays visible but struck through next to each number, so the gain reads at a glance.
+- **Show the loss you avoid.** "254 km less dense fog" counts up, and your original plan stays visible but struck through next to each number, so the gain reads at a glance.
 - **Honest waiting.** While a plan runs, the LED sign shows the real steps (finding the road, reading the fog, testing times) instead of a spinner.
 - **Easy to pass on.** Every result has a shareable link and a WhatsApp button, because trips in India are usually planned in a family or office group.
 - **Calm motion.** Fog drifts behind the page and thins as you scroll, and elements light up as they enter view. All motion turns off under *reduce motion*, and status changes are announced to screen readers.
@@ -104,14 +125,20 @@ Fog levels follow the IMD visibility categories:
 
 - Weather models under-forecast radiation fog, so **near-saturated, calm air** (humidity ≥ 98% and wind ≤ 6 km/h) lifts a stretch to at least *moderate*, and humidity ≥ 95% with wind ≤ 9 km/h lifts it to at least *shallow*. Humidity can raise a level, never lower it.
 - The speed shares are planning assumptions, chosen so stopping distance stays inside the visibility. They keep the simulation honest: fog slows you down, so leaving later often costs less time than it looks.
-- The best departure has the lowest exposure. Among near-ties (within 5%), FogWindow picks the one closest to the time you planned.
+- Departures are ranked by **dense fog km** (levels 3 and 4) first, then overall fog exposure, then closeness to the time you planned, then earlier arrival, then earlier departure. The top one is the "least fog" start.
+- With an **arrive-by time**, the recommendation is the least foggy start that arrives on time, buffer included. If no start in the window can make it, FogWindow says so and shows the earliest arrival instead of promising one.
+- Check-point distances are scaled to the router's road distance, so a 487 km route scores 487 km.
+- **What-if checks** re-run the recommended start seven ways (as forecast; fog 30 or 60 min later; 10% or 20% slower; a 20 min break; leaving 30 min late) and report how many still arrive in time, the arrival range and the worst case.
 - All of this is pure, unit-tested code in [`backend/src/fog.mjs`](backend/src/fog.mjs).
 
 ## Run it
 
 ```bash
-# Tests (Node.js 22+): 19 tests for the fog maths, input validation and the HTTP handler
+# Tests (Node.js 22+): 79 tests for the fog maths, planning, sources, input validation and the HTTP handler
 cd backend && npm test
+
+# Re-run the archived-forecast evaluation from its cached responses (no network)
+node scripts/evaluate.mjs --offline
 
 # Run the whole app locally against live data (no AWS account needed)
 node scripts/dev-server.mjs        # then open http://127.0.0.1:8787
@@ -130,12 +157,15 @@ bash scripts/deploy.sh
 backend/src/index.mjs     Lambda handler: routes, static files, error envelope
 backend/src/plan.mjs      Orchestration: geocode -> route -> sample -> forecast -> score
 backend/src/fog.mjs       Pure fog maths (levels, sampling, trip simulation, ranking)
-backend/src/sources.mjs   Open-Meteo + OSRM clients, with timeouts and a fallback
+backend/src/sources.mjs   Open-Meteo + OSRM clients: timeouts, one retry, response checks
 backend/src/cache.mjs     DynamoDB read-through cache with TTL
 backend/src/validate.mjs  Input validation with friendly errors
-backend/test/             Node test runner: fog maths, validation, handler (no network)
+backend/test/             Node test runner: fog maths, sources, validation, handler (no network)
 web/index.html            The page: no inline code, so a strict CSP applies
-web/app.js                Planner flow, verdict, departure strip, sharing
+web/app.js                Planner flow, requests, sharing
+web/model.js              Plain-language verdicts, deadline wording, share text
+web/views.js              Verdict, cards, why, fog timeline and what-if panels
+web/sim.js                Departure slider: strip, chart, map and timeline follow it
 web/chart.js              Dot-matrix fog chart on a canvas, with the drive animation
 web/map.js                Route map (Leaflet), coloured by the fog on each stretch
 web/fx.js                 Motion: scroll reveals, pointer spotlight, count-up, LED sign
@@ -143,13 +173,17 @@ web/dom.js                Shared formatters and a safe element builder (no inner
 web/styles.css            Design system: tokens, LED sign, layout, motion
 template.yaml             AWS infrastructure (CloudFormation + SAM transform)
 scripts/deploy.sh         One-command deploy
+scripts/evaluate.mjs      Archived-forecast evaluation (results in eval/, write-up in docs/)
+scripts/browser-check.cjs Playwright checks of the live page: copy, slider, no null text
 ```
 
 ## Limits, honestly
 
-- **Forecasts can be wrong, and fog can form fast.** FogWindow is a planning aid. Always drive to the conditions you see.
+- **Forecasts can be wrong, and fog can form fast.** FogWindow is a planning aid, not a guarantee. Always drive to the conditions you see.
 - Fog is checked every ~20 km at 30-minute steps, from forecasts with hourly resolution.
 - The speed shares and exposure weights are assumptions, not measurements.
+- Replays and the evaluation use archived model forecasts, not observed visibility, so they show what FogWindow would have advised, not what drivers met.
+- The what-if checks are deterministic re-runs of one forecast, not probabilities.
 - Open-Meteo's free API is for non-commercial use, and the public OSRM server is a demo server. A production version would use a commercial forecast feed and Amazon Location Service for routing.
 
 ## What's next
