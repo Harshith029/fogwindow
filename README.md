@@ -140,7 +140,7 @@ Fog levels follow the IMD visibility categories:
 # handler, and the page's own numbers and links. Two of them check 4,000 random forecasts
 cd backend && npm test
 
-# Browser tests with no network: every start time, card, link and archived example, at 11 screen widths.
+# Browser tests with no network: every start time, card, link and archived example, plus the layout at 11 widths.
 # Needs Playwright; PLAYWRIGHT_MODULE and CHROME_PATH choose the copies to use
 node scripts/browser-flows.cjs
 
