@@ -2,11 +2,11 @@
  * Result views built from the plan model: the verdict, comparison cards, "why", the fog timeline
  * and the robustness checks. Every number reaches the page through text nodes.
  */
-import { LEVELS, clockParts, el, fmtDay, fmtDuration, fmtKm, fmtTime, fmtTimeOn, fmtTimeRange } from './dom.js?v=7';
+import { LEVELS, clockParts, el, fmtDay, fmtDuration, fmtKm, fmtTime, fmtTimeOn, fmtTimeRange } from './dom.js?v=8';
 import {
   byDeadline, deadlineStatus, explainChoice, gapMessage, isNegligible, kmChange, longestDense, percentLess, placeName,
   planOnTime, recommendedTrip, stabilityFor, tripAt,
-} from './model.js?v=7';
+} from './model.js?v=8';
 
 export const UNKNOWN_STYLE = Object.freeze({ label: 'No forecast', color: '#8a93a6' });
 const levelLabel = (level) => (level == null ? UNKNOWN_STYLE.label : LEVELS[level]?.label ?? UNKNOWN_STYLE.label);
@@ -227,14 +227,14 @@ export function renderCompare(box, plan, onShow) {
 
 export function renderWhy(box, plan) {
   const why = explainChoice(plan);
-  box.replaceChildren(
+  box.replaceChildren(...[
     el('header', { class: 'card-head' },
       el('p', { class: 'eyebrow', text: 'Why this departure?' }),
       el('h2', { id: 'why-title', class: 'why-lead', text: why.lead })),
     why.facts.length ? el('ul', { class: 'why-facts' }, why.facts.map((fact) => el('li', { text: fact }))) : null,
     why.remaining ? el('p', { class: 'why-remaining', text: why.remaining }) : null,
     el('p', { class: 'why-note', text: 'How this is worked out: each start is driven through the hourly forecast for every stretch, slowing to 90% of normal speed in shallow fog, 70% in moderate, 50% in dense and 35% in very dense fog, with no stops. Forecasts can be wrong, so drive to what you see.' }),
-  );
+  ].filter(Boolean));
 }
 
 // ---------- fog timeline ----------
@@ -299,12 +299,13 @@ export function renderTimeline(box, trip, { total, highlighted, onPick }) {
       el('span', { class: 'tl-vis', text: visibilityText(s) }),
       extra ? el('span', { class: 'tl-extra', text: extra }) : null));
   });
-  box.replaceChildren(
+  // replaceChildren would print a null as the text "null", so drop the missing parts first.
+  box.replaceChildren(...[
     el('p', { class: 'tl-summary', text: timelineSummary(trip) }),
     routeBar(trip, total, highlighted),
     items.length ? el('ol', { class: 'tl-list' }, items) : null,
     items.length ? el('p', { class: 'hint', text: 'Tap a stretch to light it up on the map and the chart. Times are when you would reach and leave it.' }) : null,
-  );
+  ].filter(Boolean));
 }
 
 // ---------- robustness ----------
@@ -331,7 +332,7 @@ export function renderRobustness(section, body, plan, trip) {
     ? `${s.worst.words}: arrive ${Number.isFinite(s.worst.arrive) ? fmtTimeOn(s.worst.arrive, p.depart) : 'later'}, ${Number.isFinite(s.worst.denseKm) ? `${fmtKm(s.worst.denseKm)} dense` : 'fog unknown'}${s.worst.complete === false ? ' (incomplete forecast)' : ''}.`
     : null;
   const tone = s.verdict.startsWith('Stable') ? 'good' : s.verdict.startsWith('Limited') ? 'none' : 'warn';
-  body.replaceChildren(
+  body.replaceChildren(...[
     el('p', { class: `robust-verdict is-${tone}`, text: `${s.verdict} · leaving ${fmtTimeOn(target.depart, p.depart)}` }),
     el('ul', { class: 'robust-lines' }, lines.map((line) => el('li', { text: line }))),
     worst ? el('p', { class: 'robust-worst' }, el('strong', { text: 'Worst tested case. ' }), worst) : null,
@@ -341,7 +342,7 @@ export function renderRobustness(section, body, plan, trip) {
         text: `${sc.words}: arrive ${Number.isFinite(sc.arrive) ? fmtTimeOn(sc.arrive, p.depart) : '—'}, ${Number.isFinite(sc.denseKm) ? `${fmtKm(sc.denseKm)} dense` : 'fog unknown'}${plan.deadline && typeof sc.meetsDeadline === 'boolean' ? (sc.meetsDeadline ? ', on time' : ', late') : ''}${sc.complete === false ? ', incomplete forecast' : ''}.`,
       })))),
     el('p', { class: 'hint', text: 'These are what-if checks on the same forecast, not probabilities.' }),
-  );
+  ].filter(Boolean));
 }
 
 // ---------- legend ----------

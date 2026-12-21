@@ -2,8 +2,8 @@
  * Departure simulator: the LED bar strip and a range slider over the same start times, kept in
  * sync. Moving either only re-uses data already in memory; nothing here touches the network.
  */
-import { el, fmtClock, fmtDuration, fmtKm, fmtTimeOn, fmtWhen } from './dom.js?v=7';
-import { deadlineStatus, recommendedTrip, tripAt } from './model.js?v=7';
+import { el, fmtClock, fmtDuration, fmtKm, fmtTimeOn, fmtWhen } from './dom.js?v=8';
+import { deadlineStatus, recommendedTrip, tripAt } from './model.js?v=8';
 
 /** Marks closer than this share of the track go on a second row so their labels don't collide. */
 const MARK_CROWD = 0.16;

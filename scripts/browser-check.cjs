@@ -113,6 +113,11 @@ async function interactionChecks(browser) {
   await page.keyboard.press('Home');
   await page.waitForTimeout(150);
   check(Number(await slider.inputValue()) === 0, 'slider: Home goes to the first start');
+  // A fog-free start empties the timeline list: no "null", "undefined" or "NaN" may reach the page.
+  await page.locator('#strip button.bar[aria-label^="Leave 10:30 am,"]').first().click();
+  await page.waitForTimeout(200);
+  const leaked = await page.evaluate(() => (document.querySelector('#result-body').innerText.match(/null|undefined|NaN/g) ?? []).join(' '));
+  check(leaked === '', `fog-free start: no null/undefined/NaN text on the page (${leaked || 'none'})`);
   await page.click('#sim-reset');
   await page.waitForTimeout(150);
   check(Number(await slider.inputValue()) === startValue, 'slider: reset returns to the recommendation');

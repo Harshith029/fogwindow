@@ -3,7 +3,7 @@
  * API's own numbers), picks the recommended departures and writes every comparison from the numbers.
  * Pure functions with no DOM access, so it can be checked in Node.
  */
-import { IST_OFFSET_SECONDS, fmtDate, fmtDuration, fmtKm, fmtTime, fmtTimeOn, fmtTimeRange, istDate } from './dom.js?v=7';
+import { IST_OFFSET_SECONDS, fmtDate, fmtDuration, fmtKm, fmtTime, fmtTimeOn, fmtTimeRange, istDate } from './dom.js?v=8';
 
 export const SHALLOW = 1;
 export const MODERATE = 2;
