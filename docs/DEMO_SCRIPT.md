@@ -1,5 +1,7 @@
 # FogWindow demo film (2:45, limit 3:00)
 
+_The film was recorded before the app rounded arrivals up to the next minute, so the live app now shows each arrival below one minute later (1:34, 2:46, 3:28 and 4:08 PM, and 3:22 PM with fog lingering an hour). The fog distances and the 2 of 7 are unchanged._
+
 The film opens on the answer, shows the live app, the AWS stack and a measured request, then the evaluation and the limits. Every number on screen and in the narration comes from the live app, its API or [`EVALUATION.md`](EVALUATION.md); the second table says where. Replays use archived forecasts, so their fog figures are modelled, not observed, and the film says so on screen.
 
 ## Script

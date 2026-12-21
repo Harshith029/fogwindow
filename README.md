@@ -15,7 +15,7 @@ FogWindow tells drivers in North India's winter fog belt when to set off so they
 
 | The verdict, for "arrive by 3:00 pm" | Every start time, with the slider |
 |---|---|
-| ![FogWindow verdict for the Delhi to Lucknow replay with an arrive-by time of 3:00 pm: leave at 7:30 am instead of 5:00 am, dense fog 254 km down to 132 km, arrive 2:45 pm with 14 minutes spare, above cards for your plan, the best start before the deadline and the least-fog start](docs/screenshot-verdict.jpg) | ![A column per departure from 11 pm to 11 am, red and full of fog early, with the 5:00 plan and the 7:30 pick outlined; below them the slider, the selected 7:30 drive with 132 km of dense fog, and the fog timeline for that drive](docs/screenshot-chart.jpg) |
+| ![FogWindow verdict for the Delhi to Lucknow replay with an arrive-by time of 3:00 pm: leave at 7:30 am instead of 5:00 am, dense fog 254 km down to 132 km, arrive 2:46 pm with 14 minutes spare, and a note that only 2 of 7 tested scenarios meet the deadline while a 7:00 am start meets it in 5 of 7](docs/screenshot-verdict.jpg) | ![A column per departure from 11 pm to 11 am, red and full of fog early, with the 5:00 plan, the 7:00 start with more time to spare and the 7:30 pick outlined; below them the slider with its key, the selected 7:30 drive with 132 km of dense fog, and its what-if checks](docs/screenshot-chart.jpg) |
 
 ## The problem
 
@@ -37,11 +37,11 @@ A rule of thumb can't see that fog lifts at different times in different distric
 4. It **simulates the drive** for every departure in your window (every 30 min), slowing down in fog, so it knows which stretch you reach at which hour.
 5. It ranks the departures (least dense fog first, see [the maths](#how-the-fog-maths-works)) and shows you why:
    - a plain-language verdict, e.g. *"Leave at 10:30 am instead of 5:00 am"*, with dense fog going from 254 km to 0 km
-   - cards that put your plan beside the recommended start, the least foggy start and, when no start is on time, the earliest arrival
+   - cards that put your plan beside the recommended start, a start with **more time to spare**, the least foggy start and, when no start is on time, the earliest arrival. Tap one and the whole page shows that exact drive
    - **why this departure**, in plain words, including what it costs in arrival time
    - a bar for every departure and a **slider**: drag it and the chart, map and fog timeline follow the start you pick
    - a **fog timeline** for the selected start: where on the drive you would meet fog, and at what time
-   - **what-if checks** on the recommended start: fog lingering 30 or 60 minutes longer, driving 10% or 20% slower, a 20 minute break, leaving 30 minutes late. They re-run the same forecast; they are not probabilities
+   - **what-if checks** on whichever start you are viewing: fog lingering 30 or 60 minutes longer, driving 10% or 20% slower, a 20 minute break, leaving 30 minutes late. They re-run the same forecast; they are not probabilities
    - a **time-and-distance fog chart**: distance runs left to right, time runs downwards, and your drive is a line through the fog
    - the route on a map, coloured by the fog you'd meet on each stretch
 
@@ -49,12 +49,12 @@ A rule of thumb can't see that fog lifts at different times in different distric
 
 ### Real results (from real forecasts, not made up)
 
-All from the archived forecast for the foggy morning of 30 Dec 2025, as the live app shows them. Distances are modelled from the forecast, not observed fog.
+All from the archived forecast for the foggy morning of 30 Dec 2025, as the live app shows them. To see the second row yourself, open [the 3 pm example](https://ddb8k5861l.execute-api.ap-south-1.amazonaws.com/?from=Delhi&to=Lucknow&day=tomorrow&leave=05:00&flex=6&mode=replay&replayDate=2025-12-29&arriveBy=15:00) or [its 7:00 am alternative](https://ddb8k5861l.execute-api.ap-south-1.amazonaws.com/?from=Delhi&to=Lucknow&day=tomorrow&leave=05:00&flex=6&mode=replay&replayDate=2025-12-29&arriveBy=15:00#on=2025-12-30&drive=2025-12-30T07:00). Distances are modelled from the forecast, not observed fog.
 
 | Trip | Planned departure | FogWindow's pick |
 |---|---|---|
-| Delhi → Lucknow | 5:00 AM: 254 km in dense fog, arrives 1:33 PM | **10:30 AM:** no fog, arrives 4:07 PM |
-| Delhi → Lucknow, must arrive by 3:00 PM | 5:00 AM: 254 km in dense fog | **7:30 AM:** 132 km in dense fog, arrives 2:45 PM with 14 min to spare. The "leave after 9" rule still meets 71 km of dense fog and arrives 3:27 PM |
+| Delhi → Lucknow | 5:00 AM: 254 km in dense fog, arrives 1:34 PM | **10:30 AM:** no fog, arrives 4:08 PM |
+| Delhi → Lucknow, must arrive by 3:00 PM | 5:00 AM: 254 km in dense fog | **7:30 AM:** 132 km in dense fog, arrives 2:46 PM with 14 min to spare, on time in 2 of 7 what-ifs. **More time to spare, 7:00 AM:** 152 km in dense fog, arrives 2:24 PM, on time in 5 of 7. The "leave after 9" rule still meets 71 km of dense fog and arrives 3:28 PM |
 | Delhi → Agra | 6:00 AM: dense fog for 204 km, the whole route | **10:30 AM:** no fog, arrives 1 h 56 min later |
 | Noida → Gurugram office commute | 7:00 AM: dense fog for 38 km, the whole route | **11:00 AM:** no fog of any level |
 
@@ -82,10 +82,10 @@ The interface borrows from the thing drivers already trust in fog: the **amber L
 Where things sit, and why:
 
 - **Answer first.** The planner sits beside the headline, above the fold, so a first-time visitor can act within seconds. The result opens with one big lit time ("10:30 AM"), and the reasons follow underneath: headline, then numbers, then the strip, chart and map (progressive disclosure).
-- **Fewer choices.** Eight one-tap route chips and three "real nights" mean nobody has to type to see the idea work. Each real night replays an archived forecast in one click.
+- **Fewer choices.** Eight one-tap route chips and four "real nights" examples mean nobody has to type to see the idea work. Each real night replays an archived forecast in one click.
 - **Show the loss you avoid.** "254 km less dense fog" counts up, and your original plan stays visible but struck through next to each number, so the gain reads at a glance.
 - **Honest waiting.** While a plan runs, the LED sign shows the real steps (finding the road, reading the fog, testing times) instead of a spinner.
-- **Easy to pass on.** Every result has a shareable link and a WhatsApp button, because trips in India are usually planned in a family or office group.
+- **Easy to pass on.** Every result has a WhatsApp button and a link that reopens the same drive on the same date, because trips in India are usually planned in a family or office group.
 - **Calm motion.** Fog drifts behind the page and thins as you scroll, and elements light up as they enter view. All motion turns off under *reduce motion*, and status changes are announced to screen readers.
 
 ## Built on AWS
@@ -128,14 +128,21 @@ Fog levels follow the IMD visibility categories:
 - Departures are ranked by **dense fog km** (levels 3 and 4) first, then overall fog exposure, then closeness to the time you planned, then earlier arrival, then earlier departure. The top one is the "least fog" start.
 - With an **arrive-by time**, the recommendation is the least foggy start that arrives on time, buffer included. If no start in the window can make it, FogWindow says so and shows the earliest arrival instead of promising one.
 - Check-point distances are scaled to the router's road distance, so a 487 km route scores 487 km.
-- **What-if checks** re-run the recommended start seven ways (as forecast; fog 30 or 60 min later; 10% or 20% slower; a 20 min break; leaving 30 min late) and report how many still arrive in time, the arrival range and the worst case.
-- All of this is pure, unit-tested code in [`backend/src/fog.mjs`](backend/src/fog.mjs).
+- **What-if checks** re-run every start seven ways (as forecast; fog 30 or 60 min later; 10% or 20% slower; a 20 min break; leaving 30 min late) and report how many still arrive in time, the arrival range, the most dense fog and the latest arrival. They reuse the forecast already loaded, so they cost no extra weather or routing calls.
+- **More time to spare.** When the least foggy on-time start is fragile, FogWindow also offers the least foggy start that arrives on time in at least 5 of the 7 what-ifs, in more of them than the recommendation, with at least 10 more minutes in hand. The card states what that costs in fog. Five of seven is a product rule of thumb, not a safety limit, and the extra margin is never described as safer. If no start qualifies, or part of the forecast is missing, no such card appears.
+- **Arrival times are rounded up** to the next minute everywhere, so "arrive 2:46 pm" and "14 min spare" before 3:00 pm always agree with the deadline check, which uses exact seconds.
+- All of this is pure, unit-tested code in [`backend/src/fog.mjs`](backend/src/fog.mjs), [`scenarios.mjs`](backend/src/scenarios.mjs) and [`margin.mjs`](backend/src/margin.mjs).
 
 ## Run it
 
 ```bash
-# Tests (Node.js 22+): 79 tests for the fog maths, planning, sources, input validation and the HTTP handler
+# Tests (Node.js 22+): 115 tests for the fog maths, planning, what-ifs, sources, input validation, the HTTP
+# handler, and the page's own numbers and links. Two of them check 4,000 random forecasts
 cd backend && npm test
+
+# Browser tests with no network: every start time, card, link and archived example, at 11 screen widths.
+# Needs Playwright; PLAYWRIGHT_MODULE and CHROME_PATH choose the copies to use
+node scripts/browser-flows.cjs
 
 # Re-run the archived-forecast evaluation from its cached responses (no network)
 node scripts/evaluate.mjs --offline
@@ -157,13 +164,16 @@ bash scripts/deploy.sh
 backend/src/index.mjs     Lambda handler: routes, static files, error envelope
 backend/src/plan.mjs      Orchestration: geocode -> route -> sample -> forecast -> score
 backend/src/fog.mjs       Pure fog maths (levels, sampling, trip simulation, ranking)
+backend/src/scenarios.mjs The seven what-ifs, for every start
+backend/src/margin.mjs    Picks the start with more time to spare
 backend/src/sources.mjs   Open-Meteo + OSRM clients: timeouts, one retry, response checks
 backend/src/cache.mjs     DynamoDB read-through cache with TTL
 backend/src/validate.mjs  Input validation with friendly errors
-backend/test/             Node test runner: fog maths, sources, validation, handler (no network)
+backend/test/             Node test runner: engine, sources, validation, handler, web model (no network)
 web/index.html            The page: no inline code, so a strict CSP applies
 web/app.js                Planner flow, requests, sharing
 web/model.js              Plain-language verdicts, deadline wording, share text
+web/link.js               Shareable links: which day and which start they open
 web/views.js              Verdict, cards, why, fog timeline and what-if panels
 web/sim.js                Departure slider: strip, chart, map and timeline follow it
 web/chart.js              Dot-matrix fog chart on a canvas, with the drive animation
@@ -175,6 +185,8 @@ template.yaml             AWS infrastructure (CloudFormation + SAM transform)
 scripts/deploy.sh         One-command deploy
 scripts/evaluate.mjs      Archived-forecast evaluation (results in eval/, write-up in docs/)
 scripts/browser-check.cjs Playwright checks of the live page: copy, slider, no null text
+scripts/browser-flows.cjs Playwright checks of every flow, against scripts/offline-server.mjs
+scripts/offline-server.mjs The real API on one recorded night, for tests without network
 ```
 
 ## Limits, honestly

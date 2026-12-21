@@ -18,6 +18,29 @@ aws login
 bash scripts/deploy.sh
 ```
 
+## Check a release
+
+```bash
+curl -s https://ddb8k5861l.execute-api.ap-south-1.amazonaws.com/api/health
+# Every page file served live must equal the one in web/ (prints nothing when they match)
+for f in web/*.html web/*.css web/*.js; do
+  curl -s "https://ddb8k5861l.execute-api.ap-south-1.amazonaws.com/$(basename "$f")" | cmp - "$f" || echo "differs: $f"
+done
+node scripts/browser-check.cjs https://ddb8k5861l.execute-api.ap-south-1.amazonaws.com
+```
+
+## Roll back
+
+Commit `f8689de` is the last release before the 21 Dec upgrade. Going back is the same deploy command, run from a checkout of that commit:
+
+```bash
+git worktree add ../fogwindow-rollback f8689de
+bash ../fogwindow-rollback/scripts/deploy.sh
+git worktree remove --force ../fogwindow-rollback
+```
+
+Old and new pages work with either API version, so a browser that still holds the previous page keeps working during a release or a rollback.
+
 ## Remove everything
 
 ```bash
