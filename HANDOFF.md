@@ -1,6 +1,6 @@
 # HANDOFF: FogWindow (Winter Hacks 2026)
 
-_Last updated: 21 Dec 2026, ~08:25 IST. The form was submitted on 20 Dec; edits to that same entry close at **10:00 IST on 21 Dec 2026**._
+_Last updated: 21 Dec 2026, ~08:50 IST. The form was submitted on 20 Dec; edits to that same entry close at **10:00 IST on 21 Dec 2026**._
 
 ## What this is
 
@@ -27,12 +27,12 @@ _Last updated: 21 Dec 2026, ~08:25 IST. The form was submitted on 20 Dec; edits 
 | Review of the decision upgrade (ecc code-reviewer, 21 Dec) | No critical or high findings. Both medium findings fixed and tested: a drive with part of its forecast missing now says "arrival unknown" instead of a guess, and a link with an unsupported buffer, flexibility or day is refused with a message instead of being planned with other values |
 | Earlier frontend review (20 Dec, 23:20 IST) | **APPROVE**, no critical or high findings. Four low findings fixed, verified in the browser and deployed: a hand-edited link with an unsupported `flex` no longer fails (the form keeps its value); a superseded request can no longer flash a false error; a new plan stops an older chart animation; the strip centres the chosen bar. Left as is: focus stays on the button after a plan (the result is announced in the live region), and the map can be dragged on phones (not tested on a device) |
 | GitHub repo | **Pushed**, `main` is current |
-| Demo video | **New 2:45 cut rendered**, kept out of Git: `C:\Users\harsh\fogwindow-video\out\fogwindow-v2.mp4`. Script and the source of every number: `docs/DEMO_SCRIPT.md`. **Not uploaded yet**: the submitted form still links the older video |
+| Demo video | **New 2:50 cut rendered**, kept out of Git: `C:\Users\harsh\fogwindow-video\out\fogwindow-v3.mp4`, with the YouTube title, description and chapters in `youtube-upload.txt` beside it. It corrects three small mistakes in the opening of `fogwindow-v2.mp4` (kept as a backup) and shows the "more time to spare" option. Script and the source of every number: `docs/DEMO_SCRIPT.md`. **Not uploaded yet**: the submitted form still links the older video |
 | Form submission | **Submitted on 20 Dec.** Updated text in `docs/SUBMISSION.md`. Edit the existing entry before 10:00 IST on 21 Dec; never create a second entry |
 
 ## Do these next, in order
 
-1. **Upload the new film** `fogwindow-v2.mp4` to YouTube as Unlisted or Public (the rules ask for YouTube, under 3 minutes). Open the link in a private window, signed out, and check that it plays to the end. To re-record instead, follow `docs/DEMO_SCRIPT.md`, or paste **Prompt 2** below into another Claude account to be walked through it.
+1. **Upload the new film** `fogwindow-v3.mp4` to YouTube as Unlisted or Public (the rules ask for YouTube, under 3 minutes). Open the link in a private window, signed out, and check that it plays to the end. To re-record instead, follow `docs/DEMO_SCRIPT.md`, or paste **Prompt 2** below into another Claude account to be walked through it.
 2. **Update the existing form entry** before 10:00 IST on 21 Dec: the new video link and the text from `docs/SUBMISSION.md`. Do not create a second entry, and keep the old video online until the new link is saved and plays signed out. The film shows arrivals one minute earlier than the live app (2:45 against 2:46 pm); the fog numbers match.
 3. **Student verification** on AWS Builder Center is mandatory (can be done after submitting).
 
@@ -83,7 +83,7 @@ To redeploy after a change, ask the owner first, then run `bash scripts/deploy.s
 > **First read the project folder** `C:\Users\harsh\OneDrive\Desktop\AWS`:
 > - `HANDOFF.md`: status and links
 > - `README.md`: what FogWindow does, its design, the AWS architecture and the real results
-> - `docs/DEMO_SCRIPT.md`: shot list and narration, timed to 2:45
+> - `docs/DEMO_SCRIPT.md`: shot list and narration, timed to 2:50
 > - `docs/SUBMISSION.md`: the writeup
 >
 > Do not change code or redeploy unless I ask. Live app: https://ddb8k5861l.execute-api.ap-south-1.amazonaws.com. Repo: https://github.com/Harshith029/fogwindow.
