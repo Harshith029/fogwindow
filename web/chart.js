@@ -2,7 +2,7 @@
  * Time–space fog chart drawn as an LED dot matrix: distance runs across, time runs down.
  * Lit dots are forecast fog, grey rings are hours with no forecast; the lines are drives through it.
  */
-import { IST_OFFSET_SECONDS, LEVELS, fmtClock, fmtShortDay, prefersReducedMotion } from './dom.js?v=8';
+import { IST_OFFSET_SECONDS, LEVELS, fmtClock, fmtShortDay, prefersReducedMotion } from './dom.js?v=9';
 
 export const TRIP_STYLES = Object.freeze({
   planned: Object.freeze({ color: '#ff5a5f', dash: [6, 5], width: 2.25, glow: 0, label: 'Your planned drive' }),

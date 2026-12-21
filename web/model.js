@@ -3,7 +3,9 @@
  * API's own numbers), picks the recommended departures and writes every comparison from the numbers.
  * Pure functions with no DOM access, so it can be checked in Node.
  */
-import { IST_OFFSET_SECONDS, fmtDate, fmtDuration, fmtKm, fmtTime, fmtTimeOn, fmtTimeRange, istDate } from './dom.js?v=8';
+import {
+  IST_OFFSET_SECONDS, etaMinute, fmtClock, fmtDate, fmtDay, fmtDuration, fmtEtaOn, fmtEtaRange, fmtKm, fmtTime, istDate,
+} from './dom.js?v=9';
 
 export const SHALLOW = 1;
 export const MODERATE = 2;
@@ -14,6 +16,7 @@ const TIE_RATIO = 0.05;
 const TIE_MIN = 1;
 const TIME_PATTERN = /^([01]\d|2[0-3]):([0-5]\d)$/;
 export const BUFFERS = Object.freeze([0, 15, 30, 60]);
+export const MAX_FLEX_HOURS = 12;
 
 /** What-if checks the API runs; these plain words are used whatever label it sends. */
 const SCENARIO_WORDS = Object.freeze({
@@ -105,8 +108,8 @@ function deriveTrip(trip, ctx) {
   const fogKm = num(trip.fogKm, moderateKm + denseKm);
   const unknownKm = num(trip.unknownKm, t.unknownKm);
   const hasGap = unknownKm > 0.05 || !Array.isArray(trip.levels) || trip.levels.some((l) => !isLevel(l));
-  // From the whole minutes shown, so "5:00 am to 1:33 pm" always reads as 8 h 33 min.
-  const durationMin = Math.floor(trip.arrive / MINUTE) - Math.floor(trip.depart / MINUTE);
+  // From the whole minutes shown, so "5:00 am to 1:34 pm" always reads as 8 h 34 min.
+  const durationMin = (etaMinute(trip.arrive) - etaMinute(trip.depart)) / MINUTE;
   const derived = {
     ...trip,
     clearKm: num(trip.clearKm, t.clearKm),
@@ -126,8 +129,8 @@ function deriveTrip(trip, ctx) {
     stretches: Array.isArray(trip.stretches) ? trip.stretches : computeStretches(trip, ctx),
   };
   if (ctx.deadline && derived.complete) {
-    // Whole minutes, as the times are shown, so "arrive 2:45 pm" and "15 min spare" agree.
-    const slack = Math.round(ctx.deadline.latestArrival / MINUTE) - Math.floor(trip.arrive / MINUTE);
+    // Whole minutes left, as the API counts them: "arrive 2:46 pm" and "14 min spare" agree.
+    const slack = Math.floor((ctx.deadline.latestArrival - trip.arrive) / MINUTE);
     derived.slackMin = num(trip.slackMin, slack);
     derived.meetsDeadline = typeof trip.meetsDeadline === 'boolean' ? trip.meetsDeadline : derived.slackMin >= 0;
   } else if (ctx.deadline) {
@@ -175,10 +178,12 @@ function recommendationsFor(api, { planned, best, usable, deadline }) {
     lowestExposure: (best ?? leastFog(usable, planned.depart))?.depart ?? null,
     withinDeadline: within?.depart ?? null,
     earliestArrival: earliest?.depart ?? null,
+    // Needs the API's what-ifs for every start, so an older API simply has no such option.
+    moreMargin: null,
   };
   if (!api || typeof api !== 'object') return computed;
   const pick = (key) => (Object.hasOwn(api, key) && (api[key] === null || Number.isFinite(api[key])) ? api[key] : computed[key]);
-  return { original: pick('original'), lowestExposure: pick('lowestExposure'), withinDeadline: pick('withinDeadline'), earliestArrival: pick('earliestArrival') };
+  return Object.fromEntries(Object.keys(computed).map((key) => [key, pick(key)]));
 }
 
 /**
@@ -212,12 +217,17 @@ export function normalizePlan(data, request = {}) {
     deadline,
     recommendations: recommendationsFor(data.recommendations, { planned, best, usable, deadline }),
     stability: data.stability && typeof data.stability === 'object' ? data.stability : null,
+    margin: data.margin && typeof data.margin === 'object' ? data.margin : null,
     forecast: data.forecast && typeof data.forecast === 'object' ? data.forecast : null,
     totalKm,
   };
-  // The drive the page leads with: the recommendation, or the earliest arrival when nothing is on time.
-  const recommended = recommendedTrip(plan) ?? tripAt(plan, plan.recommendations.earliestArrival);
-  return { ...plan, recommended };
+  // The drive the page leads with: your own start when nothing beats it by a whole km of fog,
+  // else the recommendation, or the earliest arrival when no start is on time.
+  const pick = recommendedTrip(plan);
+  const keepsPlan = Boolean(pick) && planned.complete && pick.depart !== planned.depart
+    && isNegligible(planned, pick) && planOnTime(planned, deadline);
+  const recommended = keepsPlan ? planned : pick ?? tripAt(plan, plan.recommendations.earliestArrival);
+  return { ...plan, keepsPlan, recommended };
 }
 
 /** The candidate (or the planned trip) that starts at `ts`. */
@@ -285,12 +295,89 @@ export function longestDense(trip) {
 
 const kmRange = (a, b) => `km ${Math.round(a)}–${Math.round(b)}`;
 
+/** A drive that arrives on another date than it leaves gets its days written out. */
+export const crossesMidnight = (trip) => istDate(trip.depart) !== istDate(etaMinute(trip.arrive));
+
+/** When a drive arrives, as shown. With part of its forecast missing that would be a guess, so none is given. */
+export const arrivalText = (trip, refTs = etaMinute(trip.arrive)) => (trip.complete ? `arrive ${fmtEtaOn(trip.arrive, refTs)}` : 'arrival unknown');
+
+/** Minutes `pick` arrives after `p` (negative: before it), from the arrival times as shown. */
+export const arrivalShift = (p, pick) => (etaMinute(pick.arrive) - etaMinute(p.arrive)) / MINUTE;
+
+/** "1 h 12 min later than planned", or that nothing changes. */
+export function shiftText(minutes) {
+  if (minutes === 0) return 'at the same time as planned';
+  return `${fmtDuration(minutes)} ${minutes > 0 ? 'later' : 'earlier'} than planned`;
+}
+
+/**
+ * The first kind of fog, worst first, that `pick` has less of than `p` by a whole km.
+ * @returns {{ key: string, km: number, what: string }|null}
+ */
+export function fogSaving(p, pick) {
+  if (!p.complete || !pick.complete) return null;
+  const none = (key) => shown(p[key]) === 0 && shown(pick[key]) === 0;
+  const kinds = [
+    ['denseKm', 'dense fog'],
+    ['fogKm', none('denseKm') ? 'moderate fog' : 'moderate or worse fog'],
+    ['allFogKm', none('fogKm') ? 'shallow fog' : 'fog of any kind'],
+  ];
+  for (const [key, what] of kinds) {
+    const change = kmChange(p[key], pick[key]);
+    if (change.kind === 'down') return { key, km: change.km, what };
+  }
+  return null;
+}
+
+/** Moving the start or the arrival by this much is a real cost, so the page says so. */
+const BIG_SHIFT_MIN = 60;
+
+/**
+ * What another start is worth when the planned one has no dense fog to avoid: less of the lighter
+ * fog, against the hours it moves. Null when that isn't the situation.
+ * @returns {{ lead: string, trade: string, keep: string|null }|null}
+ */
+export function practicalTrade(p, pick) {
+  if (!p.complete || shown(p.denseKm) > 0 || pick.depart === p.depart) return null;
+  const saving = fogSaving(p, pick);
+  if (!saving) return null;
+  const wait = (pick.depart - p.depart) / MINUTE;
+  const shift = arrivalShift(p, pick);
+  const arrive = shift === 0
+    ? 'and you would arrive at the same time'
+    : `${shift > 0 ? 'but' : 'and'} you would arrive ${fmtDuration(shift)} ${shift > 0 ? 'later' : 'earlier'}`;
+  return {
+    lead: 'Your original departure already avoids dense fog.',
+    trade: `Leaving ${fmtDuration(wait)} ${wait > 0 ? 'later' : 'earlier'} reduces ${saving.what} by ${saving.km} km, ${arrive}.`,
+    keep: Math.max(Math.abs(wait), Math.abs(shift)) >= BIG_SHIFT_MIN
+      ? 'Keeping your original departure may be more practical if your schedule matters.'
+      : null,
+  };
+}
+
+const NIGHT_FROM_HOUR = 22;
+const NIGHT_UNTIL_HOUR = 4;
+
+/** Night starts are compared on fog alone, and one on the day before needs its date said aloud. */
+export function nightNote(plan, trip) {
+  if (trip.depart === plan.planned.depart) return null;
+  const hour = Number(fmtClock(trip.depart).slice(0, 2));
+  const parts = [];
+  if (istDate(trip.depart) < istDate(plan.planned.depart)) {
+    parts.push(`This start is on ${fmtDay(trip.depart)}, the day before you planned to leave.`);
+  }
+  if (hour >= NIGHT_FROM_HOUR || hour < NIGHT_UNTIL_HOUR) {
+    parts.push('Only fog is compared here, not how dark or tiring a night drive is.');
+  }
+  return parts.length ? parts.join(' ') : null;
+}
+
 /** One line on the fog still left on a drive, or null when none is forecast and coverage is full. */
 export function remainingFog(trip) {
   const parts = [];
   const longest = longestDense(trip);
   if (shown(trip.denseKm) > 0) {
-    parts.push(`${fmtKm(trip.denseKm)} of dense fog${longest ? `, the longest run ${kmRange(longest.fromKm, longest.toKm)} at about ${fmtTimeRange(longest.enter, longest.exit)}` : ''}`);
+    parts.push(`${fmtKm(trip.denseKm)} of dense fog${longest ? `, the longest run ${kmRange(longest.fromKm, longest.toKm)} at about ${fmtEtaRange(longest.enter, longest.exit, { dated: crossesMidnight(trip) })}` : ''}`);
   }
   if (shown(trip.moderateKm) > 0) parts.push(`${fmtKm(trip.moderateKm)} of moderate fog`);
   if (shown(trip.shallowKm) > 0) parts.push(`shallow fog may remain on ${fmtKm(trip.shallowKm)}`);
@@ -303,7 +390,7 @@ export function remainingFog(trip) {
 export function gapMessage(trip) {
   if (trip.complete) return null;
   const first = (trip.stretches ?? []).find((s) => s.level == null);
-  const where = first ? ` from km ${Math.round(first.fromKm)}, from about ${fmtTime(first.enter)}` : '';
+  const where = first ? ` from km ${Math.round(first.fromKm)}, from about ${fmtEtaOn(first.enter, trip.depart)}` : '';
   return `No forecast for ${fmtKm(trip.unknownKm)} of this drive${where}, so its fog totals and savings are left out.`;
 }
 
@@ -336,7 +423,7 @@ const missedWhen = (trip, deadline) => (deadline.bufferMin && trip.arrive <= dea
 /** A plan that would arrive late can't be "good enough", however little the fog changes. */
 export const planOnTime = (p, deadline) => !deadline || p.meetsDeadline !== false;
 
-const spareClause = (trip, deadline) => {
+export const spareClause = (trip, deadline) => {
   if (!deadline) return '';
   const b = deadline.bufferMin;
   if (trip.slackMin > 0) return `, with ${fmtDuration(trip.slackMin)} to spare${b ? ` plus your ${b} min buffer` : ''}`;
@@ -361,13 +448,24 @@ function factsFor(p, pick, plan, at) {
   if (drive !== 0) {
     facts.push(`${fmtDuration(pick.durationMin)} on the road instead of ${fmtDuration(p.durationMin)}: ${fmtDuration(drive)} ${drive > 0 ? 'less' : 'more'} driving, as fog slows traffic.`);
   }
-  const arrival = Math.floor(pick.arrive / MINUTE) - Math.floor(p.arrive / MINUTE);
+  const arrival = arrivalShift(p, pick);
   facts.push(arrival === 0
     ? `You arrive at the same time as your plan, ${at(pick.arrive)}.`
     : `You arrive at ${at(pick.arrive)}, ${fmtDuration(arrival)} ${arrival > 0 ? 'later' : 'earlier'} than your plan (${at(p.arrive)}).`);
   const status = deadlineStatus(pick, plan.deadline);
   if (status) facts.push(`Deadline ${at(plan.deadline.arriveByTs)}: ${status}.`);
+  const night = nightNote(plan, pick);
+  if (night) facts.push(night);
   return facts.map((f) => (/[.]$/.test(f) ? f : `${f}.`));
+}
+
+/** Why the second suggestion exists and what it costs, with the rule that picked it. */
+function marginFact(plan, at) {
+  const option = marginOption(plan);
+  if (!option) return null;
+  const need = plan.margin?.rule?.minOnTime;
+  const rule = Number.isFinite(need) ? ` FogWindow suggests a start like this when at least ${need} of ${option.tested} do; that is a rule of thumb, not a safety limit.` : '';
+  return `Leaving at ${at(option.trip.depart)} gives ${fmtDuration(option.trip.slackMin)} to spare and arrives on time in ${option.onTime} of ${option.tested} tested scenarios${option.cost ? `, but ${option.cost}` : ''}.${rule}`;
 }
 
 function everyOptionDense(plan) {
@@ -382,7 +480,7 @@ function everyOptionDense(plan) {
 export function explainChoice(plan) {
   const p = plan.planned;
   const dest = placeName(plan.to);
-  const at = (ts) => fmtTimeOn(ts, p.depart);
+  const at = (ts) => fmtEtaOn(ts, p.depart);
   const { deadline, recommendations: r } = plan;
   if (!plan.usable.length) {
     return { lead: 'There is not enough forecast to compare start times for this drive yet.', facts: [], remaining: gapMessage(p) };
@@ -392,6 +490,8 @@ export function explainChoice(plan) {
   const facts = [];
   const allDense = everyOptionDense(plan);
   if (allDense) facts.push(`Every start time in your window meets some dense fog; the least is ${fmtKm(allDense.denseKm)}, leaving at ${at(allDense.depart)}.`);
+  const roomier = marginFact(plan, at);
+  if (roomier) facts.push(roomier);
 
   if (deadline && !pick) {
     const early = tripAt(plan, r.earliestArrival);
@@ -420,11 +520,19 @@ export function explainChoice(plan) {
     const scope = deadline ? `start that reaches ${dest} ${byDeadline(deadline, at)}` : 'start in your window';
     return { lead: `Your ${at(p.depart)} start is already the least foggy ${scope}.${missed ? ` ${missed}` : ''}`, facts, remaining: remainingFog(p) };
   }
-  if (isNegligible(p, pick) && planOnTime(p, deadline)) {
+  if (plan.keepsPlan) {
     return {
-      lead: `Leaving at ${at(pick.depart)} instead of ${at(p.depart)} changes the fog on your route by less than 1 km, so leave when it suits you.`,
-      facts: [...facts, ...factsFor(p, pick, plan, at)],
+      lead: `Leaving at ${at(pick.depart)} instead of ${at(p.depart)} changes the fog on your route by less than 1 km, so your original time stands. Leave when it suits you.`,
+      facts,
       remaining: remainingFog(p),
+    };
+  }
+  const trade = planOnTime(p, deadline) ? practicalTrade(p, pick) : null;
+  if (trade) {
+    return {
+      lead: `${trade.lead} ${trade.trade}${trade.keep ? ` ${trade.keep}` : ''}`,
+      facts: [...facts, ...factsFor(p, pick, plan, at)],
+      remaining: remainingFog(pick),
     };
   }
   // When your own start would be late, that is the reason to move, so say it.
@@ -437,27 +545,129 @@ export function explainChoice(plan) {
 
 // ---------- robustness ----------
 
-/** The API's what-if checks for one start, in plain words; null when the API sent none. */
+/** Dense fog has to swing by more than this across the what-ifs before a drive is called sensitive. */
+const DENSE_SWING_KM = 10;
+const DENSE_SWING_RATIO = 0.25;
+
+/**
+ * True when the checks were run for exactly this drive: the same start and, as forecast, the same
+ * arrival. Showing one start's what-ifs under another is worse than showing none.
+ */
+function checksBelongTo(entry, trip) {
+  if (entry.depart !== undefined && entry.depart !== trip.depart) return false;
+  const baseline = entry.scenarios.find((s) => s.id === 'baseline');
+  return !baseline || baseline.arrive === trip.arrive;
+}
+
+/**
+ * The API's what-if checks for exactly one start, in plain words; null when it sent none for it.
+ * Ranges, the most dense fog and the latest arrival come from what-ifs with a full forecast only.
+ */
 export function stabilityFor(plan, departTs) {
+  const trip = tripAt(plan, departTs);
   const entry = plan.stability?.[String(departTs)];
-  if (!entry || !Array.isArray(entry.scenarios) || !entry.scenarios.length) return null;
-  const scenarios = entry.scenarios.map((s) => ({ ...s, words: SCENARIO_WORDS[s.id] ?? String(s.label ?? s.id ?? 'Scenario') }));
-  const worst = typeof entry.worst === 'string'
-    ? scenarios.find((s) => s.id === entry.worst)
-    : entry.worst && typeof entry.worst === 'object' ? { ...entry.worst, words: SCENARIO_WORDS[entry.worst.id] ?? String(entry.worst.label ?? 'Worst case') } : null;
-  const tested = num(entry.tested, scenarios.length);
-  const meeting = num(entry.meetingDeadline, scenarios.filter((s) => s.meetsDeadline).length);
-  const arrives = scenarios.map((s) => s.arrive).filter(Number.isFinite);
-  const dense = scenarios.map((s) => s.denseKm).filter(Number.isFinite);
-  const range = (values, min, max) => [num(min, Math.min(...values)), num(max, Math.max(...values))];
-  const [arriveMin, arriveMax] = range(arrives, entry.arriveMin, entry.arriveMax);
-  const [denseMin, denseMax] = range(dense, entry.denseMin, entry.denseMax);
-  const incomplete = scenarios.some((s) => s.complete === false);
+  if (!trip || !Array.isArray(entry?.scenarios) || !entry.scenarios.length || !checksBelongTo(entry, trip)) return null;
+  const scenarios = entry.scenarios.map((s) => ({
+    ...s,
+    complete: s.complete !== false && Number.isFinite(s.arrive) && Number.isFinite(s.denseKm),
+    words: SCENARIO_WORDS[s.id] ?? String(s.label ?? s.id ?? 'Scenario'),
+  }));
+  const complete = scenarios.filter((s) => s.complete);
+  const most = (key, tie) => complete.reduce((a, b) => (!a || b[key] > a[key] || (b[key] === a[key] && b[tie] > a[tie]) ? b : a), null);
+  const named = (id) => complete.find((s) => s.id === id);
+  const arrivals = complete.map((s) => s.arrive);
+  const dense = complete.map((s) => s.denseKm);
+  const range = (values) => (values.length ? [Math.min(...values), Math.max(...values)] : [null, null]);
+  const [arriveMin, arriveMax] = range(arrivals);
+  const [denseMin, denseMax] = range(dense);
+  const meeting = plan.deadline ? complete.filter((s) => s.meetsDeadline === true).length : null;
+  const incomplete = complete.length < scenarios.length;
   let verdict = 'Stable across tested conditions';
   if (incomplete) verdict = 'Limited forecast coverage';
-  else if ((plan.deadline && meeting < tested) || shown(denseMax) - shown(denseMin) > Math.max(10, denseMin * 0.25)) verdict = 'Sensitive to delays';
-  return { scenarios, worst, tested, meeting, arriveMin, arriveMax, denseMin, denseMax, verdict, incomplete };
+  else if ((plan.deadline && meeting < scenarios.length)
+    || shown(denseMax) - shown(denseMin) > Math.max(DENSE_SWING_KM, denseMin * DENSE_SWING_RATIO)) verdict = 'Sensitive to delays';
+  return {
+    trip, scenarios, tested: scenarios.length, completeCount: complete.length, meeting,
+    // Most dense fog and latest arrival are often two different what-ifs, so both are named.
+    worst: named(entry.worst) ?? most('denseKm', 'arrive'),
+    latest: named(entry.latest) ?? most('arrive', 'denseKm'),
+    arriveMin, arriveMax, denseMin, denseMax, verdict, incomplete,
+  };
 }
+
+/**
+ * One start's what-ifs in a sentence: how many meet the deadline, or the arrival range when there
+ * is none. These are counts of tested cases, never chances.
+ * @returns {{ text: string, tone: 'good'|'warn'|'none' }|null}
+ */
+export function checksSummary(plan, trip) {
+  const s = stabilityFor(plan, trip.depart);
+  if (!s) return null;
+  const at = (ts) => fmtEtaOn(ts, plan.planned.depart);
+  if (s.incomplete) {
+    return {
+      text: s.completeCount
+        ? `The forecast covers only ${s.completeCount} of ${s.tested} tested scenarios for this start, so how it copes with delays isn't clear.`
+        : 'The forecast is too short to test delays for this start.',
+      tone: 'none',
+    };
+  }
+  if (!plan.deadline) {
+    const same = etaMinute(s.arriveMin) === etaMinute(s.arriveMax);
+    return { text: `Across ${s.tested} tested scenarios you arrive ${same ? `at ${at(s.arriveMin)}` : `between ${at(s.arriveMin)} and ${at(s.arriveMax)}`}.`, tone: 'none' };
+  }
+  const goal = `your ${at(plan.deadline.arriveByTs)} deadline${plan.deadline.bufferMin ? ` with the ${plan.deadline.bufferMin} min buffer` : ''}`;
+  if (s.meeting === s.tested) return { text: `All ${s.tested} tested scenarios meet ${goal}.`, tone: 'good' };
+  if (s.meeting === 0) return { text: `None of the ${s.tested} tested scenarios meets ${goal}.`, tone: 'warn' };
+  const only = s.meeting * 2 <= s.tested ? 'Only ' : '';
+  return { text: `${only}${s.meeting} of ${s.tested} tested scenarios ${s.meeting === 1 ? 'meets' : 'meet'} ${goal}.`, tone: only ? 'warn' : 'none' };
+}
+
+const DEFAULT_EXTRA_MIN = 10;
+
+/**
+ * The API's "more time to spare" start next to the drive the page leads with, and what it costs.
+ * Null unless it really has more margin and more on-time what-ifs than that drive.
+ */
+export function marginOption(plan) {
+  const trip = tripAt(plan, plan.recommendations.moreMargin);
+  const lead = plan.recommended;
+  if (!plan.deadline || !trip || !lead || trip.depart === lead.depart) return null;
+  const [checks, own] = [stabilityFor(plan, trip.depart), stabilityFor(plan, lead.depart)];
+  const extraMin = trip.slackMin - lead.slackMin;
+  if (!checks || !own || checks.meeting <= own.meeting || extraMin < num(plan.margin?.rule?.minExtraMin, DEFAULT_EXTRA_MIN)) return null;
+  const dense = kmChange(lead.denseKm, trip.denseKm);
+  const any = kmChange(lead.allFogKm, trip.allFogKm);
+  let cost = '';
+  if (dense.kind === 'up') cost = `meets ${dense.km} km more dense fog (${fmtKm(trip.denseKm)} against ${fmtKm(lead.denseKm)})`;
+  else if (any.kind === 'up') cost = `meets ${any.km} km more fog overall`;
+  return { trip, lead, extraMin, cost, onTime: checks.meeting, tested: checks.tested };
+}
+
+// ---------- which start is which ----------
+
+/**
+ * The named starts of a plan, for the tags, the slider's key and the spoken labels. A least-fog
+ * start is only listed when it isn't the one already recommended.
+ * @returns {{ key: 'plan'|'best'|'early'|'margin'|'least', label: string, spoken: string, ts: number }[]}
+ */
+export function namedStarts(plan) {
+  const lead = plan.recommended;
+  const onTime = Boolean(recommendedTrip(plan));
+  const least = tripAt(plan, plan.recommendations.lowestExposure);
+  const margin = marginOption(plan);
+  return [
+    { key: 'plan', label: 'Your plan', spoken: 'your planned start', ts: plan.planned.depart },
+    lead && onTime ? { key: 'best', label: 'Recommended', spoken: 'recommended', ts: lead.depart } : null,
+    lead && !onTime ? { key: 'early', label: 'Earliest arrival', spoken: 'earliest arrival', ts: lead.depart } : null,
+    margin ? { key: 'margin', label: 'More time to spare', spoken: 'more time to spare', ts: margin.trip.depart } : null,
+    least && lead && least.depart !== lead.depart && !isNegligible(lead, least)
+      ? { key: 'least', label: 'Least fog overall', spoken: 'least fog overall', ts: least.depart }
+      : null,
+  ].filter(Boolean);
+}
+
+export const namesFor = (plan, trip) => namedStarts(plan).filter((s) => s.ts === trip.depart);
 
 // ---------- sharing ----------
 
@@ -470,10 +680,12 @@ export function shareText(plan, trip, url) {
   const fog = trip.complete
     ? `${fmtKm(trip.denseKm)} dense fog, ${fmtKm(trip.allFogKm)} any fog`
     : `forecast incomplete (${fmtKm(trip.unknownKm)} without data)`;
-  lines.push(`Leave ${fmtDate(trip.depart)}, ${fmtTime(trip.depart)} IST → arrive ${fmtTimeOn(trip.arrive, trip.depart)} IST: ${fog}.`);
+  lines.push(`Leave ${fmtDate(trip.depart)}, ${fmtTime(trip.depart)} IST → ${arrivalText(trip, trip.depart)}${trip.complete ? ' IST' : ''}: ${fog}.`);
   if (plan.deadline) {
     const status = deadlineStatus(trip, plan.deadline);
-    lines.push(`Arrive by ${fmtDate(plan.deadline.arriveByTs)}, ${fmtTime(plan.deadline.arriveByTs)} IST${status ? `: ${status}` : ''}.`);
+    const checks = stabilityFor(plan, trip.depart);
+    const tested = checks && !checks.incomplete ? ` ${checks.meeting} of ${checks.tested} tested what-ifs arrive on time.` : '';
+    lines.push(`Arrive by ${fmtDate(plan.deadline.arriveByTs)}, ${fmtTime(plan.deadline.arriveByTs)} IST${status ? `: ${status}` : ''}.${tested}`);
   }
   lines.push('Forecasts can be wrong; drive to the conditions you see.');
   lines.push(`Open the plan: ${url}`);

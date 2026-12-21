@@ -2,21 +2,30 @@
  * FogWindow web app: the planner form, the request lifecycle and the result page.
  * Plain ES modules, no build step. API data only ever reaches the page as text.
  */
-import { $, REPLAY_DATE, el, fmtDate, fmtTime, fmtTimeOn, prefersReducedMotion } from './dom.js?v=8';
-import { LedSign, countUp, initReveals, initSpotlight, reveal, whenVisible } from './fx.js?v=8';
-import { TRIP_STYLES, animateFogChart, drawFogChart, redrawFogChart, resetFogChartCache, stopFogChart } from './chart.js?v=8';
-import { createRouteMap } from './map.js?v=8';
-import { BUFFERS, normalizePlan, shareText } from './model.js?v=8';
-import { createSimulator } from './sim.js?v=8';
+import { $, REPLAY_DATE, el, fmtDate, fmtShortDay, fmtTime, fmtTimeOn, istDate, prefersReducedMotion } from './dom.js?v=9';
+import { LedSign, countUp, initReveals, initSpotlight, reveal, whenVisible } from './fx.js?v=9';
+import { TRIP_STYLES, animateFogChart, drawFogChart, redrawFogChart, resetFogChartCache, stopFogChart } from './chart.js?v=9';
+import { createRouteMap } from './map.js?v=9';
+import { BUFFERS, MAX_FLEX_HOURS, normalizePlan, shareText, tripAt } from './model.js?v=9';
+import { dayFor, linkProblem, openingDrive, parseStamp, planUrl, readFragment } from './link.js?v=9';
+import { createSimulator } from './sim.js?v=9';
 import {
-  answerBlock, legendKeys, renderCompare, renderRobustness, renderTimeline, renderWhy, statsList, verdictModel,
-} from './views.js?v=8';
+  answerBlock, checksBlock, legendKeys, markViewing, renderCompare, renderDriveHead, renderRobustness, renderTimeline, renderWhy,
+  statsList, verdictModel,
+} from './views.js?v=9';
 
 const API_BASE = String(window.FOGWINDOW_API || '').replace(/\/$/, '');
-const FORM_FIELDS = Object.freeze(['from', 'to', 'day', 'leave', 'flex', 'arriveBy', 'buffer']);
+/** Everything the form holds, at its starting value. An archived example restores all of it. */
+const FORM_DEFAULTS = Object.freeze({
+  day: 'tomorrow', leave: '05:00', flex: '6', mode: 'live', replayDate: REPLAY_DATE, arriveBy: '', buffer: '0',
+});
+const FORM_FIELDS = Object.freeze(['from', 'to', 'day', 'leave', 'flex', 'arriveBy', 'buffer', 'replayDate']);
 const TIME_PATTERN = /^([01]\d|2[0-3]):([0-5]\d)$/;
+const DAY_SECONDS = 86400;
 const STEP_MS = 900;
 const COPY_FEEDBACK_MS = 2200;
+/** Browsers limit how often a page may rewrite its address, and a drag passes many starts. */
+const URL_DELAY_MS = 250;
 const PRESETS = Object.freeze([
   ['Delhi', 'Lucknow'], ['Noida', 'Gurugram'], ['Delhi', 'Agra'], ['Delhi', 'Chandigarh'],
   ['Delhi', 'Jaipur'], ['Amritsar', 'Delhi'], ['Kanpur', 'Varanasi'], ['Patna', 'Varanasi'],
@@ -35,24 +44,32 @@ class PlanError extends Error {}
 
 const sign = new LedSign($('#sign-text'));
 const state = {
-  plan: null, selected: null, highlight: null, map: null,
-  request: null, requestId: 0, lastParams: null, cancelChartIntro: null,
+  // params belong to the plan on screen; last is the newest request, which retry repeats.
+  plan: null, params: null, selected: null, highlight: null, map: null,
+  request: null, requestId: 0, last: null, followUp: null, cancelChartIntro: null, urlTimer: 0,
 };
 const sim = createSimulator({
   strip: $('#strip'),
   range: $('#sim-range'),
   marks: $('#sim-marks'),
+  key: $('#sim-key'),
   readout: $('#selected'),
   reset: $('#sim-reset'),
   onPick: (trip, { animate }) => select(trip, { animate }),
 });
 
-function setStatus(kind, message = '', retry = false) {
+/** @param {{ label: string, run: () => void }|null} followUp What the button beside the message does. */
+function setStatus(kind, message = '', followUp = null) {
   const box = $('#status');
   box.className = kind ? `status is-${kind}` : 'status';
   box.textContent = message;
-  $('#retry').hidden = !retry;
+  state.followUp = followUp;
+  const button = $('#retry');
+  button.hidden = !followUp;
+  if (followUp) button.textContent = followUp.label;
 }
+
+const scrollTo = (target, block = 'start') => target.scrollIntoView({ behavior: prefersReducedMotion() ? 'auto' : 'smooth', block });
 
 // ---------- form ----------
 
@@ -61,7 +78,7 @@ function formParams() {
   const value = (key) => String(data.get(key) ?? '').trim();
   const params = new URLSearchParams();
   for (const key of ['from', 'to', 'day', 'leave', 'flex', 'mode']) params.set(key, value(key));
-  if (params.get('mode') === 'replay') params.set('replayDate', REPLAY_DATE);
+  if (params.get('mode') === 'replay') params.set('replayDate', value('replayDate') || REPLAY_DATE);
   // Only sent when set, so anyone who never opens "More options" gets exactly the old plan.
   const arriveBy = value('arriveBy');
   if (TIME_PATTERN.test(arriveBy)) {
@@ -80,11 +97,26 @@ function describeArriveBy() {
     : 'Arrive by a set time';
 }
 
-/**
- * Copies the given fields into the form. A field that isn't given, or that its control can't hold
- * (a hand-edited link with flex=3 has no matching option), keeps its current value.
- */
+/** The replay choice names the morning it really replays, which a shared link can change. */
+function describeReplay() {
+  const night = parseStamp($('#replayDate').value) ?? parseStamp(REPLAY_DATE);
+  const morning = $('#day').value === 'today' ? night : night + DAY_SECONDS;
+  const label = $('#replay-name');
+  label.firstChild.data = `Replay ${fmtShortDay(morning)} ${istDate(morning).slice(0, 4)}`;
+  $('small', label).textContent = $('#replayDate').value === REPLAY_DATE ? 'A real foggy night' : 'Archived forecast';
+}
+
+/** The API takes any whole number of hours; the menu lists the usual ones and gains whatever a link asks for. */
+function offerFlex(value) {
+  const menu = $('#flex');
+  if (!/^\d{1,2}$/.test(value ?? '') || Number(value) > MAX_FLEX_HOURS || [...menu.options].some((o) => o.value === value)) return;
+  const label = Number(value) === 0 ? 'Not flexible' : `± ${Number(value)} ${Number(value) === 1 ? 'hour' : 'hours'}`;
+  menu.prepend(el('option', { value, text: label }));
+}
+
+/** Copies the given fields into the form. A field that isn't given, or that its control can't hold, stays as it is. */
 function fillForm(values) {
+  offerFlex(values.get('flex'));
   for (const key of FORM_FIELDS) {
     const value = values.get(key);
     if (!value) continue;
@@ -97,6 +129,15 @@ function fillForm(values) {
   if (mode === 'live' || mode === 'replay') $(`input[name="mode"][value="${mode}"]`).checked = true;
   if (TIME_PATTERN.test(values.get('arriveBy') ?? '')) $('#more').open = true;
   describeArriveBy();
+  describeReplay();
+}
+
+/** An archived example is one exact plan, so nothing left over from an earlier search may change it. */
+function restoreExample({ from, to, leave, arriveBy = '', buffer = '0' }) {
+  $('#arriveBy').value = '';
+  $('#buffer').value = FORM_DEFAULTS.buffer;
+  $('#more').open = Boolean(arriveBy);
+  fillForm(new URLSearchParams({ ...FORM_DEFAULTS, mode: 'replay', from, to, leave, arriveBy, buffer }));
 }
 
 /** Shows what the server is doing while it works (the steps are real, the pacing is approximate). */
@@ -141,27 +182,34 @@ function markStale(stale) {
   $('#results').setAttribute('aria-busy', String(stale));
 }
 
+const retry = () => {
+  if (state.last) runPlan(state.last.params, { wanted: state.last.wanted });
+};
+
 /** A failed request hides the previous answer, so it can't be read or shared as this one's. */
 function showFailure(message) {
   cancelChart();
-  state.plan = null;
-  state.selected = null;
-  state.highlight = null;
+  window.clearTimeout(state.urlTimer);
+  Object.assign(state, { plan: null, params: null, selected: null, highlight: null });
   markStale(false);
   $('#result-body').hidden = true;
   $('#result-error-text').textContent = message;
   $('#result-error').hidden = false;
   $('#results').hidden = false;
-  setStatus('error', message, true);
+  setStatus('error', message, { label: 'Retry', run: retry });
   sign.show('TRY AGAIN', 'red');
 }
 
-async function runPlan(params) {
+/**
+ * @param {URLSearchParams} params The request.
+ * @param {{ wanted?: { drive: number|null, hasDrive: boolean }|null }} [opts] The start a shared link names.
+ */
+async function runPlan(params, { wanted = null } = {}) {
   state.request?.abort();
   const controller = new AbortController();
   const id = ++state.requestId;
   state.request = controller;
-  state.lastParams = params;
+  state.last = { params, wanted };
   const button = $('#go');
   button.disabled = true;
   button.setAttribute('aria-busy', 'true');
@@ -172,12 +220,12 @@ async function runPlan(params) {
     // The latest request wins: anything that finishes after a newer one started is dropped.
     if (id !== state.requestId) return;
     const plan = normalizePlan(data, { arriveBy: params.get('arriveBy'), buffer: params.get('buffer') });
-    state.plan = plan;
-    state.selected = plan.recommended ?? plan.planned;
-    state.highlight = null;
-    history.replaceState(null, '', `${location.pathname}?${params}`);
+    const { trip, shared } = openingDrive(plan, wanted);
+    Object.assign(state, { plan, params, selected: trip, highlight: null });
     render();
-    $('#results').scrollIntoView({ behavior: prefersReducedMotion() ? 'auto' : 'smooth', block: 'start' });
+    renderLinkNote(shared);
+    syncUrl();
+    scrollTo($('#results'));
   } catch (err) {
     if (id !== state.requestId || err?.name === 'AbortError' || controller.signal.aborted) return;
     showFailure(err instanceof PlanError ? err.message : 'Could not reach FogWindow. Check your connection and try again.');
@@ -192,12 +240,77 @@ async function runPlan(params) {
   }
 }
 
+// ---------- links ----------
+
+const linkTo = (base) => planUrl(base, state.params, state.plan, state.selected);
+
+/** Keeps the address bar on the plan and drive on screen, without adding history entries. */
+function syncUrl(delay = 0) {
+  window.clearTimeout(state.urlTimer);
+  const write = () => {
+    if (state.plan) history.replaceState(null, '', linkTo(location.pathname));
+  };
+  if (delay) state.urlTimer = window.setTimeout(write, delay);
+  else write();
+}
+
+/** Says when a link opened on its own start rather than the recommended one, or lost it. */
+function renderLinkNote(shared) {
+  const box = $('#link-note');
+  box.hidden = shared === 'none';
+  const lead = state.plan.recommended;
+  const best = lead ? ` The recommended start is ${fmtTimeOn(lead.depart, state.plan.planned.depart)}.` : '';
+  if (shared === 'shown') box.textContent = `This link opens the ${fmtTimeOn(state.selected.depart, state.plan.planned.depart)} drive it was shared with.${best}`;
+  if (shared === 'missing') box.textContent = `The start in this link isn't one this plan offers, because it has passed or falls outside the window.${best}`;
+}
+
+/** Plans the link this page was opened with, or says why it can't. */
+function openLink() {
+  const params = new URLSearchParams(location.search);
+  if (!params.get('from') || !params.get('to')) return;
+  const wanted = readFragment(location.hash);
+  const now = Date.now() / 1000;
+  const problem = linkProblem(params, wanted, now);
+  if (problem) {
+    for (const key of ['leave', 'arriveBy']) if (!TIME_PATTERN.test(params.get(key) ?? '')) params.delete(key);
+    if (parseStamp(params.get('replayDate')) === null) params.delete('replayDate');
+    if (problem.offerTomorrow) params.set('day', 'tomorrow');
+    fillForm(params);
+    setStatus('error', problem.message, problem.offerTomorrow ? { label: 'Plan it for tomorrow', run: () => runPlan(formParams()) } : null);
+    scrollTo($('#status'), 'center');
+    return;
+  }
+  // "Tomorrow" in a link sent yesterday is today, so its own date decides.
+  if (params.get('mode') !== 'replay' && wanted.on) params.set('day', dayFor(wanted.on, now).day);
+  fillForm(params);
+  runPlan(formParams(), { wanted });
+}
+
+/** A link to another start of the plan already open, or a section link that replaced the plan's own. */
+function followHash() {
+  if (!state.plan) return;
+  const wanted = readFragment(location.hash);
+  if (wanted.hasDrive) {
+    const trip = tripAt(state.plan, wanted.drive);
+    if (trip) select(trip, { show: true });
+    renderLinkNote(trip ? 'none' : 'missing');
+  }
+  syncUrl();
+}
+
 // ---------- verdict ----------
 
 function savingLine({ km, what }) {
   const count = el('strong', { class: 'saving-km', text: '0' });
   countUp(count, km, (value) => Math.round(value).toLocaleString('en-IN'));
   return el('p', { class: 'saving' }, count, el('span', { text: `km less ${what} than your plan` }));
+}
+
+/** Opens the arrive-by field for someone the answer would make too late. */
+function askDeadline() {
+  $('#more').open = true;
+  $('#arriveBy').focus({ preventScroll: true });
+  scrollTo($('#more'), 'center');
 }
 
 function flashLabel(button, text) {
@@ -207,11 +320,12 @@ function flashLabel(button, text) {
   window.setTimeout(() => { button.textContent = original; }, COPY_FEEDBACK_MS);
 }
 
-const currentShareText = () => shareText(state.plan, state.selected, location.href);
+// Built from the state, never read back from the address bar, so the text and its link always match.
+const currentShareText = () => shareText(state.plan, state.selected, linkTo(`${location.origin}${location.pathname}`));
 
 /** Families plan winter trips together, so the selected drive is one tap from WhatsApp. */
 function shareRow() {
-  const copy = el('button', { type: 'button', class: 'btn btn-ghost', text: 'Copy plan' });
+  const copy = el('button', { type: 'button', id: 'copy-plan', class: 'btn btn-ghost', text: 'Copy plan' });
   copy.addEventListener('click', async () => {
     if (!state.plan) return;
     try {
@@ -230,7 +344,7 @@ function updateShare() {
   if (!link || !state.plan || !state.selected) return;
   link.href = `https://wa.me/?text=${encodeURIComponent(currentShareText())}`;
   const t = state.selected;
-  $('#share-note').textContent = `Shares the selected start: ${fmtDate(t.depart)}, ${fmtTime(t.depart)} IST${state.plan.deadline ? ', with your deadline' : ''}.`;
+  $('#share-note').textContent = `Shares the drive on view: ${fmtDate(t.depart)}, ${fmtTime(t.depart)} IST${state.plan.deadline ? ', with your deadline' : ''}.`;
 }
 
 function sourceTag(plan) {
@@ -248,8 +362,11 @@ function renderVerdict(plan, v) {
   const copy = el('div', { class: 'verdict-copy' },
     el('h2', { class: 'headline', id: 'verdict-title', text: v.headline }),
     el('p', { class: 'detail', text: v.detail }),
+    v.note ? el('p', { class: 'detail-note', text: v.note }) : null,
     v.gap ? el('p', { class: 'gap', text: v.gap }) : null,
-    v.saving ? savingLine(v.saving) : null);
+    v.saving ? savingLine(v.saving) : null,
+    checksBlock(v, showDrive),
+    v.askDeadline ? el('p', { class: 'detail-note' }, 'Too late for you? ', el('button', { type: 'button', class: 'link-btn', id: 'ask-deadline', text: 'Set an arrive-by time', onclick: askDeadline })) : null);
   const deadline = plan.deadline
     ? el('span', { class: 'route-line', text: `Arrive by ${fmtTimeOn(plan.deadline.arriveByTs, plan.planned.depart)}${plan.deadline.bufferMin ? ` with a ${plan.deadline.bufferMin} min buffer` : ''}` })
     : null;
@@ -278,9 +395,13 @@ function renderTimelineNow() {
   });
 }
 
+/** Everything that describes the drive on view. It all reads state.selected, so it can't disagree. */
 function renderSelectionViews() {
+  const { plan, selected } = state;
+  markViewing($('#result-body'), selected);
+  renderDriveHead($('#drive-title'), $('#drive-day'), plan, selected);
   renderTimelineNow();
-  renderRobustness($('#robust'), $('#robust-body'), state.plan, state.selected);
+  renderRobustness({ section: $('#robust'), when: $('#robust-when'), body: $('#robust-body') }, plan, selected);
   updateShare();
 }
 
@@ -335,7 +456,8 @@ function render() {
   markStale(false);
   $('#results').hidden = false;
   renderVerdict(plan, verdict);
-  renderCompare($('#compare'), plan, (trip) => select(trip, { animate: true }));
+  renderCompare($('#compare'), plan, showDrive);
+  $('#back-to-cards').hidden = $('#compare').hidden;
   renderWhy($('#why'), plan);
   sim.build(plan, state.selected);
   renderSelectionViews();
@@ -348,19 +470,45 @@ function render() {
   sign.show(...verdict.sign);
 }
 
-/** Shows another departure from data already loaded: no network, no rebuilt layers. */
-function select(trip, { animate = true } = {}) {
-  if (!state.plan || trip.depart === state.selected?.depart) return;
-  state.selected = trip;
-  state.highlight = null;
-  sim.mark(trip);
-  sim.reveal(trip);
-  renderSelectionViews();
-  cancelChart();
-  if (animate) animateFogChart($('#chart'), state.plan, trip, { selectedOnly: true });
-  else drawFogChart($('#chart'), state.plan, trip);
-  state.map?.highlight(null);
-  state.map?.show(state.plan, trip);
+/** Brings the selected-drive panel into view and puts the keyboard and screen reader there. */
+function revealDrive() {
+  $('#drive-title').focus({ preventScroll: true });
+  scrollTo($('#drive'));
+}
+
+function backToCards() {
+  const cards = $('#compare');
+  ($('.option.is-viewing [data-view]', cards) ?? $('[data-view]', cards))?.focus({ preventScroll: true });
+  scrollTo(cards);
+}
+
+/**
+ * Puts another departure on view from data already loaded: no network, no rebuilt layers.
+ * @param {object} trip
+ * @param {{ animate?: boolean, show?: boolean }} [opts] show also scrolls to the details, even when
+ *   this drive is already the one on view; dragging never does, so the page stays put.
+ */
+function select(trip, { animate = true, show = false } = {}) {
+  if (!state.plan) return;
+  if (trip.depart !== state.selected?.depart) {
+    state.selected = trip;
+    state.highlight = null;
+    $('#link-note').hidden = true;
+    sim.mark(trip);
+    sim.reveal(trip);
+    renderSelectionViews();
+    cancelChart();
+    if (animate) animateFogChart($('#chart'), state.plan, trip, { selectedOnly: true });
+    else drawFogChart($('#chart'), state.plan, trip);
+    state.map?.highlight(null);
+    state.map?.show(state.plan, trip);
+    syncUrl(animate ? 0 : URL_DELAY_MS);
+  }
+  if (show) revealDrive();
+}
+
+function showDrive(trip) {
+  select(trip, { show: true });
 }
 
 // ---------- wiring ----------
@@ -393,8 +541,7 @@ function wireControls() {
 
   for (const button of document.querySelectorAll('[data-replay]')) {
     button.addEventListener('click', () => {
-      const { from, to, leave } = button.dataset;
-      fillForm(new URLSearchParams({ from, to, leave, day: 'tomorrow', flex: '6', mode: 'replay' }));
+      restoreExample(button.dataset);
       runPlan(formParams());
     });
   }
@@ -407,6 +554,7 @@ function wireControls() {
     swap.classList.toggle('is-spun');
   });
 
+  $('#day').addEventListener('change', describeReplay);
   $('#arriveBy').addEventListener('input', describeArriveBy);
   $('#buffer').addEventListener('change', describeArriveBy);
   $('#clear-arrive').addEventListener('click', () => {
@@ -416,11 +564,10 @@ function wireControls() {
     $('#arriveBy').focus();
   });
 
-  const retry = () => {
-    if (state.lastParams) runPlan(state.lastParams);
-  };
-  $('#retry').addEventListener('click', retry);
+  $('#retry').addEventListener('click', () => state.followUp?.run());
   $('#retry-results').addEventListener('click', retry);
+  $('#back-to-cards').addEventListener('click', backToCards);
+  window.addEventListener('hashchange', followHash);
 
   $('#plan-form').addEventListener('submit', (event) => {
     event.preventDefault();
@@ -439,12 +586,7 @@ function init() {
     resetFogChartCache();
     if (state.plan) redrawFogChart($('#chart'), state.plan, state.selected, state.highlight);
   });
-
-  const params = new URLSearchParams(location.search);
-  if (params.get('from') && params.get('to')) {
-    fillForm(params);
-    runPlan(formParams());
-  }
+  openLink();
 }
 
 init();

@@ -41,13 +41,31 @@ export const fmtKm = (km) => `${Math.round(km)} km`;
 export const istDate = (ts) => new Date((ts + IST_OFFSET_SECONDS) * 1000).toISOString().slice(0, 10);
 /** "7:30 am", or "11:00 pm on Mon, 29 Dec" when `ts` falls on a different IST date from `refTs`. */
 export const fmtTimeOn = (ts, refTs) => (istDate(ts) === istDate(refTs) ? fmtTime(ts) : `${fmtTime(ts)} on ${fmtDay(ts)}`);
-/** "6:40–7:30 am": the first period is dropped when both times share it. */
-export function fmtTimeRange(a, b) {
-  const [from, to] = [fmtTime(a), fmtTime(b)];
+
+/**
+ * Every estimated time on the page is rounded up to the next whole minute, here and nowhere else.
+ * The API compares arrivals with the deadline to the second, so rounding down could show a 2:45 pm
+ * arrival against a 2:45 pm deadline for a drive that misses it by 29 seconds. Whole minutes,
+ * such as start times and deadlines, come out unchanged.
+ */
+export const etaMinute = (ts) => Math.ceil(ts / 60) * 60;
+export const fmtEta = (ts) => fmtTime(etaMinute(ts));
+export const fmtEtaOn = (ts, refTs) => fmtTimeOn(etaMinute(ts), refTs);
+
+/**
+ * "6:40–7:30 am" for two estimated times: the first period is dropped when both share it.
+ * `dated` adds the day, for drives that cross midnight.
+ */
+export function fmtEtaRange(a, b, { dated = false } = {}) {
+  const [from, to] = [etaMinute(a), etaMinute(b)];
+  if (dated && istDate(from) !== istDate(to)) {
+    return `${fmtTime(from)}, ${fmtShortDay(from)} – ${fmtTime(to)}, ${fmtShortDay(to)}`;
+  }
   // Some engines put a narrow no-break space before am/pm, which \s also matches.
-  const [fromClock, fromPeriod] = from.split(/\s+/);
-  const toPeriod = to.split(/\s+/)[1];
-  return fromPeriod && fromPeriod === toPeriod ? `${fromClock}–${to}` : `${from}–${to}`;
+  const [fromClock, fromPeriod] = fmtTime(from).split(/\s+/);
+  const toPeriod = fmtTime(to).split(/\s+/)[1];
+  const range = `${fromPeriod && fromPeriod === toPeriod ? fromClock : fmtTime(from)}–${fmtTime(to)}`;
+  return dated ? `${range}, ${fmtShortDay(from)}` : range;
 }
 
 /** @param {number} minutes @returns {string} e.g. "5 h 38 min" */

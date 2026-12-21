@@ -3,7 +3,7 @@
  * The road is split into one line per checkpoint once per plan; picking another departure only
  * restyles those lines, so the map and its layers are never rebuilt while you browse start times.
  */
-import { LEVELS, el, fmtTime } from './dom.js?v=8';
+import { LEVELS, el, fmtEtaOn } from './dom.js?v=9';
 
 const TILE_URL = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
 const TILE_ATTRIBUTION = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors';
@@ -107,7 +107,7 @@ export function createRouteMap(container) {
         if (!line) return;
         const level = trip.levels?.[i];
         line.setStyle(styleFor(level));
-        const when = Number.isFinite(trip.offsets?.[i]) ? `, around ${fmtTime(trip.depart + trip.offsets[i] * 60)}` : '';
+        const when = Number.isFinite(trip.offsets?.[i]) ? `, around ${fmtEtaOn(trip.depart + trip.offsets[i] * 60, trip.depart)}` : '';
         const what = isLevel(level) ? LEVELS[level].label : UNKNOWN.label;
         line.setTooltipContent(tip(`${what} near km ${Math.round(points[i].km)}${when}`));
       });

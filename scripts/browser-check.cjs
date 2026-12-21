@@ -4,6 +4,7 @@
 //   CHROME_PATH=/path/to/chrome.exe ...   to use a specific Chromium build instead of Playwright's own.
 //   FIXTURE=/path/to/plan.json ...       to answer the layout checks' /api/plan from a saved response
 //                                        (keeps the many layout runs off the upstream weather services).
+//   ONLY=layout,interaction,extra and WIDTHS=320,768 ...   to split a run into parts.
 // Checks: console errors and CSP violations, horizontal overflow at phone to desktop widths in normal
 // and reduced motion, the departure bars, the slider and keyboard, stale results and the request race.
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
@@ -12,7 +13,7 @@ const fs = require('node:fs');
 
 const BASE = process.argv[2] || 'http://127.0.0.1:8787';
 const OUT = process.argv[3] || path.join(process.cwd(), '.browser-check');
-const WIDTHS = [320, 375, 390, 414, 768, 1024, 1280, 1440];
+const WIDTHS = process.env.WIDTHS ? process.env.WIDTHS.split(',').map(Number) : [320, 360, 375, 390, 414, 430, 768, 1024, 1280, 1366, 1440];
 const REPLAY = 'from=Delhi&to=Lucknow&day=tomorrow&leave=05:00&flex=6&mode=replay&replayDate=2025-12-29';
 const failures = [];
 const check = (ok, what) => {
@@ -86,8 +87,8 @@ async function interactionChecks(browser) {
   await waitForPlan(page);
   await revealAll(page);
   const why = await page.textContent('#why-title');
-  check(why.includes('Leave at 7:30 am to reach Lucknow by 2:45 pm: about 48% less dense fog than 5:00 am (132 km vs 254 km), with 14 min to spare.'), 'why: target sentence for the 15:00 deadline');
-  check(why.includes('Leaving at 10:30 am avoids dense fog entirely but arrives at 4:07 pm, after your deadline.'), 'why: least-fog option flagged as late');
+  check(why.includes('Leave at 7:30 am to reach Lucknow by 2:46 pm: about 48% less dense fog than 5:00 am (132 km vs 254 km), with 14 min to spare.'), 'why: target sentence for the 15:00 deadline');
+  check(why.includes('Leaving at 10:30 am avoids dense fog entirely but arrives at 4:08 pm, after your deadline.'), 'why: least-fog option flagged as late');
 
   // Slider: keyboard moves the selection, all from memory.
   let requests = 0;
@@ -103,7 +104,7 @@ async function interactionChecks(browser) {
   const afterRight = Number(await slider.inputValue());
   check(afterRight === startValue + 2, `slider: ArrowRight twice moves 2 steps (${startValue} -> ${afterRight})`);
   const valueText = await slider.getAttribute('aria-valuetext');
-  check(/^Leave 8:30 am, arrive 3:11 pm, 91 km dense fog, late by 12 min/.test(valueText), `slider: aria-valuetext "${valueText}"`);
+  check(/^Leave 8:30 am, arrive 3:12 pm, 91 km dense fog, late by 12 min/.test(valueText), `slider: aria-valuetext "${valueText}"`);
   const selectedBar = await page.evaluate(() => [...document.querySelectorAll('#strip .bar')].findIndex((b) => b.classList.contains('is-selected')));
   check(selectedBar === afterRight, `slider: bar strip follows (${selectedBar})`);
   const readout = await page.textContent('#selected');

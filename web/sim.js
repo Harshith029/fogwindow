@@ -2,34 +2,31 @@
  * Departure simulator: the LED bar strip and a range slider over the same start times, kept in
  * sync. Moving either only re-uses data already in memory; nothing here touches the network.
  */
-import { el, fmtClock, fmtDuration, fmtKm, fmtTimeOn, fmtWhen } from './dom.js?v=8';
-import { deadlineStatus, recommendedTrip, tripAt } from './model.js?v=8';
+import { el, fmtClock, fmtDuration, fmtKm, fmtTimeOn, fmtWhen } from './dom.js?v=9';
+import { arrivalText, deadlineStatus, namedStarts, namesFor, recommendedTrip, stabilityFor } from './model.js?v=9';
 
-/** Marks closer than this share of the track go on a second row so their labels don't collide. */
-const MARK_CROWD = 0.16;
+/** Tags above the bars. "Least fog overall" has none: the key under the slider names it. */
+const TAGS = Object.freeze({ plan: 'PLAN', best: 'BEST', early: 'EARLY', margin: 'MORE' });
+/** PLAN and BEST can sit on neighbouring bars, so the other tags go a row up and no two touch. */
+const HIGH_TAGS = new Set(['early', 'margin']);
 
-
-/** Spoken value for the slider: "Leave 7:30 am, arrive 2:45 pm, 132 km dense fog". */
+/** Spoken value for the slider: "Leave 7:30 am, arrive 2:46 pm, 132 km dense fog". */
 export function valueText(plan, trip) {
   const ref = plan.planned.depart;
-  const roles = [
-    trip.depart === plan.planned.depart && 'your planned start',
-    trip.depart === recommendedTrip(plan)?.depart && 'recommended',
-  ].filter(Boolean);
-  const status = deadlineStatus(trip, plan.deadline);
   return [
-    `Leave ${fmtTimeOn(trip.depart, ref)}, arrive ${fmtTimeOn(trip.arrive, ref)}`,
+    `Leave ${fmtTimeOn(trip.depart, ref)}, ${arrivalText(trip, ref)}`,
     trip.complete ? `${fmtKm(trip.denseKm)} dense fog` : 'incomplete forecast',
-    status,
-    roles.length ? roles.join(', ') : null,
+    deadlineStatus(trip, plan.deadline),
+    ...namesFor(plan, trip).map((name) => name.spoken),
   ].filter(Boolean).join(', ');
 }
 
 /**
- * @param {{ strip: HTMLElement, range: HTMLInputElement, marks: HTMLElement, readout: HTMLElement,
- *           reset: HTMLButtonElement, onPick: (trip: object, opts: { animate: boolean }) => void }} parts
+ * @param {{ strip: HTMLElement, range: HTMLInputElement, marks: HTMLElement, key: HTMLElement,
+ *           readout: HTMLElement, reset: HTMLButtonElement,
+ *           onPick: (trip: object, opts: { animate: boolean }) => void }} parts
  */
-export function createSimulator({ strip, range, marks, readout, reset, onPick }) {
+export function createSimulator({ strip, range, marks, key, readout, reset, onPick }) {
   let plan = null;
   let bars = [];
   let pendingIndex = -1;
@@ -46,27 +43,36 @@ export function createSimulator({ strip, range, marks, readout, reset, onPick })
     });
   });
   reset.addEventListener('click', () => {
-    const target = plan && (recommendedTrip(plan) ?? tripAt(plan, plan.recommendations.earliestArrival) ?? plan.planned);
-    if (target) onPick(target, { animate: true });
+    if (!plan) return;
+    onPick(plan.recommended ?? plan.planned, { animate: true });
+    // The button is disabled once it has done its job, so hand the keyboard to the slider.
+    range.focus({ preventScroll: true });
   });
+
+  function barTags(trip) {
+    const keys = namesFor(plan, trip).map((name) => name.key).filter((name) => TAGS[name]);
+    return keys.map((name, i) => el('span', {
+      class: `bar-tag is-${name}${i > 0 || HIGH_TAGS.has(name) ? ' is-high' : ''}`, 'aria-hidden': 'true', text: TAGS[name],
+    }));
+  }
 
   function buildBars() {
     const { candidates } = plan;
     const maxExposure = Math.max(1, ...candidates.map((c) => (c.complete ? c.exposure : 0)));
     const labelEvery = candidates.length > 26 ? 4 : 2;
-    const best = recommendedTrip(plan)?.depart;
     bars = candidates.map((trip, i) => {
       const ratio = trip.complete ? trip.exposure / maxExposure : 1;
       const fill = el('span', { class: 'fill' });
       fill.style.setProperty('--h', `${Math.max(6, ratio * 100).toFixed(1)}%`);
       fill.style.setProperty('--c', `hsl(${Math.round(150 - 150 * ratio)} 80% 58%)`);
       fill.style.setProperty('--i', String(i));
-      const late = plan.deadline && trip.meetsDeadline === false;
+      const names = new Set(namesFor(plan, trip).map((name) => name.key));
       const classes = [
         'bar',
-        trip.depart === best && 'is-best',
-        trip.depart === plan.planned.depart && 'is-planned',
-        late && 'is-late',
+        names.has('best') && 'is-best',
+        names.has('margin') && 'is-margin',
+        names.has('plan') && 'is-planned',
+        plan.deadline && trip.meetsDeadline === false && 'is-late',
         !trip.complete && 'is-unknown',
       ];
       const label = valueText(plan, trip);
@@ -77,68 +83,71 @@ export function createSimulator({ strip, range, marks, readout, reset, onPick })
         'aria-label': label,
         'aria-pressed': 'false',
         onclick: () => onPick(trip, { animate: true }),
-      }, el('span', { class: 'track' }, fill), el('span', { class: 't', text: i % labelEvery === 0 ? fmtClock(trip.depart) : '' }));
+      }, barTags(trip), el('span', { class: 'track' }, fill), el('span', { class: 't', text: i % labelEvery === 0 ? fmtClock(trip.depart) : '' }));
       return { bar, trip };
     });
     strip.replaceChildren(...bars.map(({ bar }) => bar));
   }
 
+  /** Late starts get a red band on the track, on-time ones a green one. */
+  function paintTrack() {
+    const n = plan.candidates.length;
+    if (!plan.deadline || n < 2) {
+      range.style.removeProperty('--track');
+      return;
+    }
+    const stops = plan.candidates.map((c, i) => {
+      const color = c.meetsDeadline === false ? 'rgba(255, 90, 95, 0.55)' : c.meetsDeadline ? 'rgba(61, 220, 151, 0.45)' : 'rgba(138, 147, 166, 0.4)';
+      const a = Math.max(0, ((i - 0.5) / (n - 1)) * 100);
+      const b = Math.min(100, ((i + 0.5) / (n - 1)) * 100);
+      return `${color} ${a.toFixed(2)}% ${b.toFixed(2)}%`;
+    });
+    range.style.setProperty('--track', `linear-gradient(90deg, ${stops.join(', ')})`);
+  }
+
+  /** Ticks on the rail, named with their times in a key that wraps, so labels can never collide. */
   function buildMarks() {
     const n = plan.candidates.length;
-    const at = (ts) => plan.candidates.findIndex((c) => c.depart === ts);
-    const r = plan.recommendations;
-    const wanted = [
-      { ts: plan.planned.depart, label: 'Plan', cls: 'is-plan' },
-      { ts: recommendedTrip(plan)?.depart, label: plan.deadline ? 'Best on time' : 'Least fog', cls: 'is-best' },
-      plan.deadline ? { ts: r.lowestExposure, label: 'Least fog', cls: 'is-least' } : null,
-      plan.deadline && !r.withinDeadline ? { ts: r.earliestArrival, label: 'Earliest', cls: 'is-plan' } : null,
-    ].filter((m) => m && m.ts != null && at(m.ts) >= 0);
-    const merged = [];
-    for (const m of wanted) {
-      const same = merged.find((x) => x.ts === m.ts);
-      if (same) same.label += ` · ${m.label}`;
-      else merged.push({ ...m, index: at(m.ts) });
+    const ref = plan.planned.depart;
+    const groups = [];
+    for (const start of namedStarts(plan)) {
+      const index = plan.candidates.findIndex((c) => c.depart === start.ts);
+      if (index < 0) continue;
+      const same = groups.find((g) => g.ts === start.ts);
+      if (same) Object.assign(same, { label: `${same.label}, ${start.label.toLowerCase()}`, key: start.key });
+      else groups.push({ ...start, index });
     }
-    merged.sort((a, b) => a.index - b.index);
-    let lastPos = -1;
-    let lastRow = 1;
-    marks.replaceChildren(...merged.map((m) => {
-      const pos = n > 1 ? m.index / (n - 1) : 0.5;
-      const row = lastPos >= 0 && pos - lastPos < MARK_CROWD && lastRow === 0 ? 1 : 0;
-      lastPos = pos;
-      lastRow = row;
-      const mark = el('span', { class: `sim-mark ${m.cls}${row ? ' is-low' : ''}`, text: m.label });
-      mark.style.setProperty('--p', String(pos));
-      return mark;
+    marks.replaceChildren(...groups.map((g) => {
+      const tick = el('span', { class: `sim-tick is-${g.key}` });
+      tick.style.setProperty('--p', String(n > 1 ? g.index / (n - 1) : 0.5));
+      return tick;
     }));
-    // Late starts get a red band on the track; on-time ones a green one.
-    if (plan.deadline && n > 1) {
-      const stops = plan.candidates.map((c, i) => {
-        const color = c.meetsDeadline === false ? 'rgba(255, 90, 95, 0.55)' : 'rgba(61, 220, 151, 0.45)';
-        const a = Math.max(0, ((i - 0.5) / (n - 1)) * 100);
-        const b = Math.min(100, ((i + 0.5) / (n - 1)) * 100);
-        return `${color} ${a.toFixed(2)}% ${b.toFixed(2)}%`;
-      });
-      range.style.setProperty('--track', `linear-gradient(90deg, ${stops.join(', ')})`);
-    } else {
-      range.style.removeProperty('--track');
-    }
+    const bands = plan.deadline
+      ? [['band-ontime', 'Arrives on time'], ['band-late', 'Arrives late']]
+        .filter(([cls]) => plan.candidates.some((c) => c.meetsDeadline === (cls === 'band-ontime')))
+      : [];
+    key.replaceChildren(
+      ...groups.map((g) => el('li', {}, el('span', { class: `sim-dot is-${g.key}`, 'aria-hidden': 'true' }), el('span', {}, `${g.label} `, el('strong', { text: fmtTimeOn(g.ts, ref) })))),
+      ...bands.map(([cls, label]) => el('li', {}, el('span', { class: `sim-band ${cls}`, 'aria-hidden': 'true' }), el('span', { text: label }))),
+    );
+    paintTrack();
   }
 
   function renderReadout(trip) {
-    const ref = plan.planned.depart;
     const status = deadlineStatus(trip, plan.deadline);
     const late = plan.deadline && trip.meetsDeadline === false;
+    const checks = plan.deadline ? stabilityFor(plan, trip.depart) : null;
     readout.replaceChildren(...[
       el('span', { class: 'selected-k', text: 'Selected' }),
       el('strong', { text: `Leave ${fmtWhen(trip.depart)}` }),
       el('span', { class: 'selected-arrow', 'aria-hidden': 'true', text: '→' }),
-      el('strong', { text: `arrive ${fmtTimeOn(trip.arrive, ref)}` }),
+      el('strong', { text: arrivalText(trip, trip.depart) }),
       trip.complete
         ? [el('span', { class: 'pill is-dense', text: `${fmtKm(trip.denseKm)} dense` }), el('span', { class: 'pill', text: `${fmtKm(trip.allFogKm)} any fog` })]
         : el('span', { class: 'pill is-unknown', text: `No forecast for ${fmtKm(trip.unknownKm)}` }),
-      el('span', { class: 'pill', text: `${fmtDuration(trip.durationMin)} drive` }),
+      trip.complete ? el('span', { class: 'pill', text: `${fmtDuration(trip.durationMin)} drive` }) : null,
       status ? el('span', { class: `pill ${late ? 'is-late' : 'is-ontime'}`, text: status }) : null,
+      checks && !checks.incomplete ? el('span', { class: 'pill', text: `${checks.meeting} of ${checks.tested} what-ifs on time` }) : null,
     ].flat().filter(Boolean));
   }
 
@@ -160,6 +169,7 @@ export function createSimulator({ strip, range, marks, readout, reset, onPick })
       range.max = String(Math.max(0, n - 1));
       range.step = '1';
       range.disabled = n < 2;
+      reset.textContent = recommendedTrip(plan) || !plan.recommended ? 'Reset to recommended' : 'Back to earliest arrival';
       buildBars();
       buildMarks();
       this.mark(selected);
@@ -175,14 +185,13 @@ export function createSimulator({ strip, range, marks, readout, reset, onPick })
         bar.classList.toggle('is-selected', on);
         bar.setAttribute('aria-pressed', String(on));
       }
-      const index = plan.candidates.findIndex((c) => c.depart === selected.depart);
-      if (index >= 0) {
-        range.value = String(index);
-        range.setAttribute('aria-valuetext', valueText(plan, selected));
-      }
-      const best = recommendedTrip(plan) ?? tripAt(plan, plan.recommendations.earliestArrival);
-      reset.disabled = !best || best.depart === selected.depart;
-      reset.textContent = !best || recommendedTrip(plan) ? 'Reset to recommended' : 'Back to earliest arrival';
+      // A planned start that runs past the forecast has no column. The slider then waits at the
+      // nearest one, and still says which drive is really on view.
+      const away = (c) => Math.abs(c.depart - selected.depart);
+      const nearest = plan.candidates.reduce((best, c, i, all) => (away(c) < away(all[best]) ? i : best), 0);
+      range.value = String(nearest);
+      range.setAttribute('aria-valuetext', valueText(plan, selected));
+      reset.disabled = !plan.recommended || plan.recommended.depart === selected.depart;
       renderReadout(selected);
     },
     /** Keeps the slider's "current" bar in view while dragging. */

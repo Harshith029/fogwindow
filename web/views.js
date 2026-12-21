@@ -1,50 +1,76 @@
 /**
- * Result views built from the plan model: the verdict, comparison cards, "why", the fog timeline
- * and the robustness checks. Every number reaches the page through text nodes.
+ * Result views built from the plan model: the verdict, comparison cards, the selected drive, "why",
+ * the fog timeline and the what-if checks. Every number reaches the page through text nodes.
  */
-import { LEVELS, clockParts, el, fmtDay, fmtDuration, fmtKm, fmtTime, fmtTimeOn, fmtTimeRange } from './dom.js?v=8';
 import {
-  byDeadline, deadlineStatus, explainChoice, gapMessage, isNegligible, kmChange, longestDense, percentLess, placeName,
-  planOnTime, recommendedTrip, stabilityFor, tripAt,
-} from './model.js?v=8';
+  LEVELS, clockParts, el, etaMinute, fmtDay, fmtDuration, fmtEta, fmtEtaOn, fmtEtaRange, fmtKm, fmtTime,
+} from './dom.js?v=9';
+import {
+  arrivalShift, arrivalText, byDeadline, checksSummary, crossesMidnight, deadlineStatus, explainChoice, fogSaving, gapMessage, isNegligible,
+  kmChange, longestDense, marginOption, namesFor, nightNote, percentLess, placeName, planOnTime, practicalTrade,
+  recommendedTrip, shiftText, spareClause, stabilityFor, tripAt,
+} from './model.js?v=9';
 
 export const UNKNOWN_STYLE = Object.freeze({ label: 'No forecast', color: '#8a93a6' });
 const levelLabel = (level) => (level == null ? UNKNOWN_STYLE.label : LEVELS[level]?.label ?? UNKNOWN_STYLE.label);
 
+/** From this many minutes later than planned, the page points at the arrive-by option. */
+const LATE_ENOUGH_TO_ASK_MIN = 60;
+
+/** "View 7:00 am drive": the same button wherever a start is offered. markViewing() keeps its state. */
+const viewButton = (trip, onShow) => el('button', {
+  type: 'button', class: 'btn btn-ghost btn-sm', 'data-view': trip.depart, 'aria-pressed': 'false',
+  text: `View ${fmtTime(trip.depart)} drive`, onclick: () => onShow(trip),
+});
+
 // ---------- verdict ----------
 
-function kmStat(label, trip, key, base, note = null) {
+function kmStat(label, trip, key, { base = null, saving = null, note = null } = {}) {
   if (!trip.complete) return { label, value: '—', note: 'incomplete forecast' };
   const stat = { label, value: fmtKm(trip[key]), note };
-  if (base && base !== trip && base.complete) {
-    const change = kmChange(base[key], trip[key]);
-    return { ...stat, was: fmtKm(base[key]), change: change.text, good: change.kind === 'down', bad: change.kind === 'up' };
-  }
-  return { ...stat, good: Math.round(trip[key]) === 0 };
+  if (!base?.complete || base === trip) return { ...stat, good: Math.round(trip[key]) === 0 };
+  const change = kmChange(base[key], trip[key]);
+  return {
+    ...stat,
+    was: fmtKm(base[key]),
+    same: change.kind === 'same',
+    // The saving line above the numbers already gives this change, so it isn't said twice.
+    change: saving?.key === key ? null : change.text,
+    good: change.kind === 'down',
+    bad: change.kind === 'up',
+  };
 }
 
-function tripStats(trip, base = null) {
-  const compared = base && base !== trip;
+function deadlineStat(plan, trip) {
+  const { deadline } = plan;
+  if (!deadline || !Number.isFinite(trip.slackMin)) return null;
+  const late = trip.slackMin < 0;
+  const spare = trip.slackMin === 0 ? 'No minutes spare' : `${fmtDuration(trip.slackMin)} ${late ? 'late' : 'spare'}`;
+  return {
+    label: `Deadline ${fmtEtaOn(deadline.arriveByTs, plan.planned.depart)}`,
+    value: spare,
+    note: `${late ? 'misses it' : 'on time'}${deadline.bufferMin ? `, with your ${deadline.bufferMin} min buffer` : ''}`,
+    good: !late,
+    bad: late,
+  };
+}
+
+function tripStats(plan, trip, { base = null, saving = null } = {}) {
+  const compared = base?.complete && base !== trip;
+  const deadline = deadlineStat(plan, trip);
+  const shallow = Math.round(trip.shallowKm) > 0 ? `incl. ${fmtKm(trip.shallowKm)} shallow` : null;
   return [
-    kmStat('Dense fog', trip, 'denseKm', base),
-    kmStat('Moderate or worse', trip, 'fogKm', base),
-    kmStat('Any fog', trip, 'allFogKm', base, Math.round(trip.shallowKm) > 0 ? `incl. ${fmtKm(trip.shallowKm)} shallow` : null),
-    {
+    kmStat('Dense fog', trip, 'denseKm', { base, saving }),
+    deadline ? null : kmStat('Moderate or worse', trip, 'fogKm', { base, saving }),
+    kmStat('Any fog', trip, 'allFogKm', { base, saving, note: shallow }),
+    !trip.complete ? { label: 'You arrive', value: '—', note: 'needs a full forecast' } : {
       label: 'You arrive',
-      value: fmtTime(trip.arrive),
-      note: `${fmtDay(trip.arrive)} · ${fmtDuration(trip.durationMin)} drive`,
-      was: compared ? fmtTime(base.arrive) : null,
+      value: fmtEta(trip.arrive),
+      note: `${fmtDay(etaMinute(trip.arrive))} · ${fmtDuration(trip.durationMin)} drive`,
+      was: compared ? fmtEtaOn(base.arrive, etaMinute(trip.arrive)) : null,
     },
-  ];
-}
-
-function savingFor(p, pick) {
-  if (!p.complete || !pick.complete) return null;
-  for (const [key, what] of [['denseKm', 'dense fog'], ['fogKm', 'moderate or worse fog'], ['allFogKm', 'fog of any kind']]) {
-    const change = kmChange(p[key], pick[key]);
-    if (change.kind === 'down') return { km: change.km, what };
-  }
-  return null;
+    deadline,
+  ].filter(Boolean);
 }
 
 function remainingSign(trip) {
@@ -58,67 +84,95 @@ const leaveSign = (ts) => {
   return `LEAVE ${clock} ${period}`;
 };
 
+/** The answer when your own start is the one to keep. */
+function keepPlanVerdict(plan, at) {
+  const p = plan.planned;
+  const pick = recommendedTrip(plan);
+  const [clean, noDense] = [Math.round(p.allFogKm) === 0, Math.round(p.denseKm) === 0];
+  const arrive = `You should arrive around ${at(p.arrive)}${spareClause(p, plan.deadline)}.`;
+  let fog = `Expect about ${fmtKm(p.denseKm)} of dense fog and ${fmtKm(p.fogKm)} moderate or worse, so drive slowly with low beams.`;
+  if (clean) fog = `No fog is forecast on your ${fmtKm(plan.route.distanceKm)} drive.`;
+  else if (noDense) fog = `Your original departure already avoids dense fog. Lighter fog is forecast on ${fmtKm(p.allFogKm)}.`;
+  const window = plan.keepsPlan
+    ? `Leaving at ${at(pick.depart)} changes the fog by less than 1 km.`
+    : `Moving your start within ±${plan.flexHours} h doesn't meet less fog${plan.deadline ? ' and still arrive in time' : ''}.`;
+  return {
+    tone: clean || noDense ? 'clear' : 'warn',
+    label: plan.keepsPlan ? 'Your start works' : 'Your start',
+    sign: remainingSign(p),
+    headline: plan.keepsPlan
+      ? `${at(p.depart)} is about as good as any start.`
+      : `${at(p.depart)} is already your best ${plan.deadline ? 'on-time ' : ''}start.`,
+    detail: clean ? `${fog} ${arrive}` : `${fog} ${window} ${arrive}`,
+    stats: tripStats(plan, p),
+  };
+}
+
+/** The answer when another start meets less fog, or is the way to make the deadline. */
+function moveVerdict(plan, drive, at) {
+  const p = plan.planned;
+  const saving = fogSaving(p, drive);
+  const shared = { label: 'Leave at', sign: [leaveSign(drive.depart), 'green'], stats: tripStats(plan, drive, { base: p, saving }) };
+  const onTime = planOnTime(p, plan.deadline);
+  const trade = onTime ? practicalTrade(p, drive) : null;
+  if (trade) {
+    return { ...shared, tone: 'clear', label: 'Least fog at', headline: trade.lead, detail: [trade.trade, trade.keep].filter(Boolean).join(' ') };
+  }
+  const shift = arrivalShift(p, drive);
+  const dense = kmChange(p.denseKm, drive.denseKm);
+  const detail = [
+    `You reach ${placeName(plan.to)} at ${at(drive.arrive)}, ${shiftText(shift)}${spareClause(drive, plan.deadline)}.`,
+    onTime ? null : `Your ${at(p.depart)} start would arrive at ${at(p.arrive)}, ${deadlineStatus(p, plan.deadline)}.`,
+    dense.kind === 'up' ? `This start meets ${fmtKm(drive.denseKm)} of dense fog, ${dense.km} km more than your plan.` : null,
+  ];
+  return {
+    ...shared,
+    tone: 'go',
+    headline: `Leave at ${at(drive.depart)} instead of ${at(p.depart)}.`,
+    detail: detail.filter(Boolean).join(' '),
+    saving,
+    askDeadline: !plan.deadline && shift >= LATE_ENOUGH_TO_ASK_MIN,
+  };
+}
+
 /** The headline answer, picked from the numbers. */
 export function verdictModel(plan) {
   const p = plan.planned;
-  const pick = recommendedTrip(plan);
-  const at = (ts) => fmtTimeOn(ts, p.depart);
-  const dest = placeName(plan.to);
-  const gap = gapMessage(p);
-  if (!plan.usable.length) {
+  const at = (ts) => fmtEtaOn(ts, p.depart);
+  const drive = plan.recommended;
+  const base = {
+    at: drive?.depart ?? null, gap: gapMessage(p), note: null, saving: null, stats: [], askDeadline: false,
+    checks: drive ? checksSummary(plan, drive) : null,
+    margin: marginOption(plan),
+    marginUnknown: false,
+  };
+  if (!plan.usable.length || !drive) {
     return {
-      tone: 'none', label: 'No forecast yet', at: null, sign: ['NO FORECAST', 'amber'],
+      ...base, at: null, checks: null, tone: 'none', label: 'No forecast yet', sign: ['NO FORECAST', 'amber'],
       headline: 'The forecast does not cover this drive yet.',
       detail: 'Forecasts reach about two days ahead. Try an earlier start, or a shorter window.',
-      gap, stats: [], saving: null,
     };
   }
-  if (plan.deadline && !pick) {
-    const early = tripAt(plan, plan.recommendations.earliestArrival);
+  const note = nightNote(plan, drive);
+  if (plan.deadline && !recommendedTrip(plan)) {
     return {
-      tone: 'late', label: 'Earliest arrival', at: early?.depart ?? null, sign: ['RUNNING LATE', 'red'],
-      headline: `No start time gets you to ${dest} ${byDeadline(plan.deadline, at)}.`,
-      detail: early
-        ? `The earliest arrival is ${at(early.arrive)}, leaving at ${at(early.depart)}: ${deadlineStatus(early, plan.deadline)}. Widen your window or move your deadline.`
-        : 'Widen your window or move your deadline.',
-      gap, stats: early ? tripStats(early) : [], saving: null,
+      ...base, note, tone: 'late', label: 'Earliest arrival', sign: ['RUNNING LATE', 'red'], stats: tripStats(plan, drive),
+      headline: `No start time gets you to ${placeName(plan.to)} ${byDeadline(plan.deadline, at)}.`,
+      detail: `The earliest arrival is ${at(drive.arrive)}, leaving at ${at(drive.depart)}: ${deadlineStatus(drive, plan.deadline)}. Widen your window or move your deadline.`,
     };
   }
+  // Only worth saying when this drive's own what-ifs are complete; otherwise that is the message.
+  const marginUnknown = plan.margin?.status === 'incomplete' && stabilityFor(plan, drive.depart)?.incomplete === false;
+  const known = { ...base, note, marginUnknown };
   if (!p.complete) {
     return {
-      tone: 'go', label: 'Leave at', at: pick.depart, sign: [leaveSign(pick.depart), 'green'],
-      headline: `Leave at ${at(pick.depart)}. Your ${at(p.depart)} plan runs past the forecast.`,
-      detail: `Of the start times with a full forecast, this one meets the least fog. You arrive ${at(pick.arrive)}${plan.deadline ? `, ${deadlineStatus(pick, plan.deadline)}` : ''}.`,
-      gap, stats: tripStats(pick), saving: null,
+      ...known, tone: 'go', label: 'Leave at', sign: [leaveSign(drive.depart), 'green'], stats: tripStats(plan, drive),
+      headline: `Leave at ${at(drive.depart)}. Your ${at(p.depart)} plan runs past the forecast.`,
+      detail: `Of the start times with a full forecast, this one meets the least fog. You arrive at ${at(drive.arrive)}${spareClause(drive, plan.deadline)}.`,
     };
   }
-  if (pick.depart === p.depart || (isNegligible(p, pick) && planOnTime(p, plan.deadline))) {
-    const same = pick.depart === p.depart;
-    const clean = Math.round(p.allFogKm) === 0;
-    return {
-      tone: clean ? 'clear' : 'warn',
-      label: same ? 'Your start' : 'Your start works',
-      at: p.depart,
-      sign: remainingSign(p),
-      headline: same
-        ? `${at(p.depart)} is already your best ${plan.deadline ? 'on-time ' : ''}start.`
-        : `${at(p.depart)} is about as good as any start.`,
-      detail: clean
-        ? `No fog is forecast on your ${fmtKm(plan.route.distanceKm)} drive. You should arrive around ${at(p.arrive)}${plan.deadline ? `, ${deadlineStatus(p, plan.deadline)}` : ''}.`
-        : `Expect about ${fmtKm(p.denseKm)} of dense fog and ${fmtKm(p.fogKm)} moderate or worse. ${same ? `Moving your start within ±${plan.flexHours} h doesn't meet less fog${plan.deadline ? ' and still arrive in time' : ''}` : `Leaving at ${at(pick.depart)} changes the fog by less than 1 km`}, so drive slowly with low beams.`,
-      gap: null, stats: tripStats(p), saving: null,
-    };
-  }
-  const change = kmChange(p.denseKm, pick.denseKm);
-  const moderate = kmChange(p.fogKm, pick.fogKm);
-  const arrival = Math.floor(pick.arrive / 60) - Math.floor(p.arrive / 60);
-  const arrivalText = arrival === 0 ? 'at the same time as planned' : `${fmtDuration(arrival)} ${arrival > 0 ? 'later' : 'earlier'} than planned`;
-  return {
-    tone: 'go', label: 'Leave at', at: pick.depart, sign: [leaveSign(pick.depart), 'green'],
-    headline: `Leave at ${at(pick.depart)} instead of ${at(p.depart)}.`,
-    detail: `Dense fog ${change.kind === 'same' ? `unchanged at ${fmtKm(pick.denseKm)}` : `${change.text} (${fmtKm(p.denseKm)} → ${fmtKm(pick.denseKm)})`}; moderate or worse ${moderate.text}. You arrive ${at(pick.arrive)}, ${arrivalText}${plan.deadline ? `, ${deadlineStatus(pick, plan.deadline)}` : ''}.`,
-    gap: null, stats: tripStats(pick, p), saving: savingFor(p, pick),
-  };
+  const answer = drive.depart === p.depart ? keepPlanVerdict(plan, at) : moveVerdict(plan, drive, at);
+  return { ...known, gap: null, ...answer };
 }
 
 export function answerBlock(v) {
@@ -137,90 +191,142 @@ export function statsList(stats) {
     el('dd', {},
       el('span', { class: `stat-value${s.good ? ' is-good' : ''}${s.bad ? ' is-bad' : ''}`, text: s.value }),
       s.note ? el('span', { class: 'stat-note', text: s.note }) : null,
-      s.was ? el('span', { class: 'stat-was' }, 'Your plan: ', s.change === 'unchanged' ? el('span', { text: s.was }) : el('s', { text: s.was }),
+      s.was ? el('span', { class: 'stat-was' }, 'Your plan: ', s.same ? el('span', { text: s.was }) : el('s', { text: s.was }),
         s.change ? ` · ${s.change}` : '') : null))));
+}
+
+/** How the answer copes with delays, next to the start that copes better and what that costs. */
+export function checksBlock(v, onShow) {
+  if (!v.checks && !v.margin) return null;
+  const { margin } = v;
+  return el('div', { class: 'checks' },
+    v.checks ? el('p', { class: `checks-line is-${v.checks.tone}`, text: v.checks.text }) : null,
+    margin ? el('p', { class: 'checks-alt' },
+      el('strong', { text: 'More time to spare: ' }),
+      `leaving at ${fmtTime(margin.trip.depart)} arrives on time in ${margin.onTime} of ${margin.tested}${margin.cost ? `, but ${margin.cost}` : ''}.`) : null,
+    margin ? viewButton(margin.trip, onShow) : null,
+    v.marginUnknown ? el('p', { class: 'checks-alt', text: 'The forecast is too short to suggest a start with more time to spare.' }) : null);
 }
 
 // ---------- comparison cards ----------
 
-/** "Your plan" / "Best before your deadline" / "Least fog", one card per distinct start. */
+/**
+ * One card per distinct start: your plan, the least foggy one in time, the one with more time to
+ * spare and the least foggy of all. A fog difference under 1 km isn't worth another card.
+ */
 export function compareModel(plan) {
   const r = plan.recommendations;
+  const lead = plan.recommended;
+  const least = tripAt(plan, r.lowestExposure);
+  const best = recommendedTrip(plan);
   const entries = [
-    { key: 'plan', title: 'Your plan', trip: plan.planned },
-    plan.deadline ? { key: 'deadline', title: 'Best before your deadline', trip: tripAt(plan, r.withinDeadline) } : null,
-    plan.deadline && !r.withinDeadline ? { key: 'earliest', title: 'Earliest arrival', trip: tripAt(plan, r.earliestArrival) } : null,
-    { key: 'least', title: 'Least fog', trip: tripAt(plan, r.lowestExposure) },
+    { title: 'Your plan', trip: plan.planned },
+    plan.deadline && best && !plan.keepsPlan ? { title: 'Least fog before your deadline', trip: best } : null,
+    plan.deadline && !best ? { title: 'Earliest arrival', trip: tripAt(plan, r.earliestArrival) } : null,
+    { title: 'More time to spare', trip: marginOption(plan)?.trip },
+    least && lead && (least.depart === lead.depart || !isNegligible(lead, least))
+      ? { title: plan.deadline ? 'Least fog overall' : 'Least fog', trip: least }
+      : null,
   ].filter((e) => e?.trip);
   const cards = [];
-  for (const entry of entries) {
-    const same = cards.find((c) => c.trip.depart === entry.trip.depart);
-    if (same) same.titles.push(entry.title);
-    else cards.push({ key: entry.key, titles: [entry.title], trip: entry.trip });
+  for (const { title, trip } of entries) {
+    const same = cards.find((c) => c.trip.depart === trip.depart);
+    if (same) same.titles.push(title);
+    else cards.push({ titles: [title], trip });
   }
-  const recommended = recommendedTrip(plan)?.depart;
-  return cards.map((c) => ({ ...c, recommended: c.trip.depart === recommended }));
+  return cards.map((c) => ({ ...c, recommended: Boolean(best) && c.trip.depart === lead?.depart }));
+}
+
+function denseNote(p, trip) {
+  if (trip === p || !p.complete) return '';
+  const [before, after] = [Math.round(p.denseKm), Math.round(trip.denseKm)];
+  if (before === 0) return after === 0 ? 'none in either' : kmChange(p.denseKm, trip.denseKm).text;
+  if (after === 0) return `none, against ${fmtKm(p.denseKm)} in your plan`;
+  if (after === before) return 'same as your plan';
+  return `${Math.abs(percentLess(p.denseKm, trip.denseKm))}% ${after < before ? 'less' : 'more'} than your plan`;
 }
 
 function cardRows(plan, trip) {
   const p = plan.planned;
-  const rows = [];
-  if (trip.complete) {
-    const pct = p.complete && trip !== p ? percentLess(p.denseKm, trip.denseKm) : null;
-    let denseNote = '';
-    if (trip !== p && p.complete) {
-      if (Math.round(p.denseKm) === 0 && Math.round(trip.denseKm) === 0) denseNote = 'none in either';
-      else if (pct === null) denseNote = kmChange(p.denseKm, trip.denseKm).text;
-      else if (Math.round(trip.denseKm) === 0) denseNote = `none, against ${fmtKm(p.denseKm)} in your plan`;
-      else if (pct > 0) denseNote = `${pct}% less than your plan`;
-      else if (pct < 0) denseNote = `${-pct}% more than your plan`;
-      else denseNote = 'same as your plan';
-    }
-    rows.push(['Dense fog', fmtKm(trip.denseKm), denseNote]);
-    rows.push(['Any fog', fmtKm(trip.allFogKm), Math.round(trip.shallowKm) > 0 ? `incl. ${fmtKm(trip.shallowKm)} shallow` : '']);
-  } else {
-    rows.push(['Fog totals', 'Incomplete', `no forecast for ${fmtKm(trip.unknownKm)}`]);
-  }
-  rows.push(['Drive', fmtDuration(trip.durationMin), '']);
+  const rows = trip.complete
+    ? [
+      ['Dense fog', fmtKm(trip.denseKm), denseNote(p, trip)],
+      ['Any fog', fmtKm(trip.allFogKm), Math.round(trip.shallowKm) > 0 ? `incl. ${fmtKm(trip.shallowKm)} shallow` : ''],
+    ]
+    : [['Fog totals', 'Incomplete', `no forecast for ${fmtKm(trip.unknownKm)}`]];
+  if (trip.complete) rows.push(['Drive', fmtDuration(trip.durationMin), '']);
   if (plan.deadline && Number.isFinite(trip.slackMin)) {
     const slack = trip.slackMin;
-    const note = slack > 0 ? `${fmtDuration(slack)} spare` : slack === 0 ? 'no minutes spare' : `by ${fmtDuration(-slack)}`;
-    const buffer = plan.deadline.bufferMin ? `, with your ${plan.deadline.bufferMin} min buffer` : '';
-    rows.push(['Deadline', trip.meetsDeadline ? 'On time' : 'Late', `${note}${buffer}`]);
+    const note = slack > 0 ? `${fmtDuration(slack)} spare` : slack === 0 ? 'no minutes spare' : `by ${fmtDuration(slack)}`;
+    rows.push(['Deadline', trip.meetsDeadline ? 'On time' : 'Late', `${note}${plan.deadline.bufferMin ? `, with your ${plan.deadline.bufferMin} min buffer` : ''}`]);
+    const checks = stabilityFor(plan, trip.depart);
+    if (checks) {
+      rows.push(checks.incomplete
+        ? ['What-ifs', 'Unknown', `the forecast covers ${checks.completeCount} of ${checks.tested}`]
+        : ['What-ifs', `${checks.meeting} of ${checks.tested}`, 'arrive on time']);
+    }
   }
-  if (trip !== p) {
-    const arrival = Math.floor(trip.arrive / 60) - Math.floor(p.arrive / 60);
-    rows.push(['Arrival', arrival === 0 ? 'Same time' : `${fmtDuration(arrival)} ${arrival > 0 ? 'later' : 'earlier'}`, 'than your plan']);
+  if (trip !== p && p.complete && trip.complete) {
+    const shift = arrivalShift(p, trip);
+    rows.push(['Arrival', shift === 0 ? 'Same time' : `${fmtDuration(shift)} ${shift > 0 ? 'later' : 'earlier'}`, shift === 0 ? 'as your plan' : 'than your plan']);
   }
   return rows;
 }
 
+/** What the roomier start costs, on its own card, so more margin is never read as less fog. */
+function tradeNote(plan, trip) {
+  const option = marginOption(plan);
+  if (!option || option.trip.depart !== trip.depart) return null;
+  return `${fmtDuration(option.extraMin)} more to spare than ${fmtTime(option.lead.depart)}${option.cost ? `, but it ${option.cost}` : ''}. Chosen for its margin, not for less fog.`;
+}
+
 export function renderCompare(box, plan, onShow) {
   const cards = compareModel(plan);
-  if (cards.length < 2) {
-    box.hidden = true;
+  box.hidden = cards.length < 2;
+  if (box.hidden) {
     box.replaceChildren();
     return;
   }
-  box.hidden = false;
-  const p = plan.planned;
-  box.replaceChildren(...cards.map((card) => {
-    const { trip } = card;
+  const at = (ts) => fmtEtaOn(ts, plan.planned.depart);
+  box.replaceChildren(...cards.map(({ titles, trip, recommended }) => {
     const late = plan.deadline && trip.meetsDeadline === false;
-    const show = el('button', { type: 'button', class: 'btn btn-ghost btn-sm', text: 'Show this drive', onclick: () => onShow(trip) });
-    return el('article', { class: `option card${card.recommended ? ' is-recommended' : ''}${late ? ' is-late' : ''}`, 'aria-label': `${card.titles.join(', ')}: leave ${fmtTimeOn(trip.depart, p.depart)}` },
-      el('header', { class: 'option-head' },
-        el('p', { class: 'option-title', text: card.titles.join(' · ') }),
-        card.recommended ? el('span', { class: 'badge', text: 'Recommended' }) : null),
-      el('p', { class: 'option-times' },
-        el('span', { class: 'option-depart', text: fmtTimeOn(trip.depart, p.depart) }),
-        el('span', { class: 'option-arrow', 'aria-hidden': 'true', text: '→' }),
-        el('span', { class: 'option-arrive', text: `arrive ${fmtTimeOn(trip.arrive, p.depart)}` })),
-      el('dl', { class: 'option-rows' }, cardRows(plan, trip).map(([k, v, note]) => el('div', {},
-        el('dt', { text: k }),
-        el('dd', {}, el('strong', { text: v }), note ? el('span', { text: ` ${note}` }) : null)))),
-      show);
+    const note = tradeNote(plan, trip);
+    return el('article', {
+      class: `option card${recommended ? ' is-recommended' : ''}${late ? ' is-late' : ''}`,
+      'data-depart': trip.depart,
+      'aria-label': `${titles.join(', ')}: leave ${at(trip.depart)}`,
+    },
+    el('header', { class: 'option-head' },
+      el('p', { class: 'option-title', text: titles.join(' · ') }),
+      // The row is always there, so a card never changes size when it becomes the one on view.
+      el('p', { class: 'option-badges' },
+        recommended ? el('span', { class: 'badge', text: 'Recommended' }) : null,
+        el('span', { class: 'badge badge-viewing', text: 'Viewing' }))),
+    el('p', { class: 'option-times' },
+      el('span', { class: 'option-depart', text: at(trip.depart) }),
+      el('span', { class: 'option-arrow', 'aria-hidden': 'true', text: '→' }),
+      el('span', { class: 'option-arrive', text: arrivalText(trip, plan.planned.depart) })),
+    el('dl', { class: 'option-rows' }, cardRows(plan, trip).map(([k, v, more]) => el('div', {},
+      el('dt', { text: k }),
+      el('dd', {}, el('strong', { text: v }), more ? el('span', { text: ` ${more}` }) : null)))),
+    note ? el('p', { class: 'option-note', text: note }) : null,
+    viewButton(trip, onShow));
   }));
+}
+
+/** Marks the start on view, on its card and on every button that opens it. Rebuilds nothing. */
+export function markViewing(root, trip) {
+  for (const card of root.querySelectorAll('.option')) card.classList.toggle('is-viewing', Number(card.dataset.depart) === trip.depart);
+  for (const button of root.querySelectorAll('[data-view]')) button.setAttribute('aria-pressed', String(Number(button.dataset.view) === trip.depart));
+}
+
+// ---------- the selected drive ----------
+
+/** Heading of the selected-drive panel. CSS reserves its height, so a drag never moves the slider. */
+export function renderDriveHead(title, day, plan, trip) {
+  title.textContent = `Leave ${fmtTime(trip.depart)}, ${arrivalText(trip)}`;
+  const date = trip.complete && crossesMidnight(trip) ? `${fmtDay(trip.depart)} to ${fmtDay(etaMinute(trip.arrive))}` : fmtDay(trip.depart);
+  day.textContent = [date, ...namesFor(plan, trip).map((name) => name.label)].join(' · ');
 }
 
 // ---------- why ----------
@@ -256,11 +362,15 @@ export function fogStretches(trip) {
 export function timelineSummary(trip) {
   const longest = longestDense(trip);
   if (longest) {
-    return `Longest dense stretch: km ${Math.round(longest.fromKm)}–${Math.round(longest.toKm)}, about ${fmtTimeRange(longest.enter, longest.exit)}.`;
+    return `Longest dense stretch: km ${Math.round(longest.fromKm)}–${Math.round(longest.toKm)}, about ${fmtEtaRange(longest.enter, longest.exit, { dated: crossesMidnight(trip) })}.`;
   }
   const stretches = fogStretches(trip);
   if (!stretches.length) return 'No fog is forecast anywhere on this drive at this start time.';
-  if (stretches.every((s) => s.level == null)) return 'No dense fog in the forecast, but part of the drive has no forecast at all.';
+  if (!trip.complete) {
+    return trip.stretches.some((s) => s.level != null)
+      ? 'No dense fog where there is a forecast, but part of this drive has none, so the fog there is unknown.'
+      : 'There is no forecast for this drive yet, so its fog is unknown.';
+  }
   return 'No dense fog is forecast on this drive. Lighter fog may remain on the stretches below.';
 }
 
@@ -282,6 +392,7 @@ function routeBar(trip, total, highlighted) {
  */
 export function renderTimeline(box, trip, { total, highlighted, onPick }) {
   const stretches = fogStretches(trip);
+  const dated = crossesMidnight(trip);
   const items = stretches.map((s) => {
     const on = highlighted && highlighted.fromKm === s.fromKm && highlighted.toKm === s.toKm;
     const level = el('span', { class: `tl-level${s.level == null ? ' is-unknown' : ''}`, text: levelLabel(s.level) });
@@ -295,7 +406,7 @@ export function renderTimeline(box, trip, { total, highlighted, onPick }) {
       },
       el('span', { class: 'tl-km', text: `km ${Math.round(s.fromKm)}–${Math.round(s.toKm)}` }),
       level,
-      el('span', { class: 'tl-time', text: fmtTimeRange(s.enter, s.exit) }),
+      el('span', { class: 'tl-time', text: s.level == null ? `from ${fmtEtaOn(s.enter, trip.depart)}` : fmtEtaRange(s.enter, s.exit, { dated }) }),
       el('span', { class: 'tl-vis', text: visibilityText(s) }),
       extra ? el('span', { class: 'tl-extra', text: extra }) : null));
   });
@@ -308,39 +419,56 @@ export function renderTimeline(box, trip, { total, highlighted, onPick }) {
   ].filter(Boolean));
 }
 
-// ---------- robustness ----------
+// ---------- what-if checks ----------
 
-/** Shows the API's what-if checks for the selected (or recommended) start; hides itself without them. */
-export function renderRobustness(section, body, plan, trip) {
-  const target = stabilityFor(plan, trip.depart) ? trip : recommendedTrip(plan) ?? plan.planned;
-  const s = stabilityFor(plan, target.depart);
-  if (!s) {
-    section.hidden = true;
+const TONES = Object.freeze({ Stable: 'good', Limited: 'none' });
+
+/** One what-if as text: "arrive 3:16 pm, 112 km dense, late by 16 min". */
+function scenarioText(plan, sc, at) {
+  if (!sc.complete) return 'not covered by the forecast';
+  const slackMin = plan.deadline ? Math.floor((plan.deadline.latestArrival - sc.arrive) / 60) : null;
+  const status = deadlineStatus({ slackMin }, plan.deadline);
+  return `arrive ${at(sc.arrive)}, ${fmtKm(sc.denseKm)} dense${status ? `, ${status}` : ''}`;
+}
+
+/** The most dense fog and the latest arrival, on one line only when one what-if causes both. */
+function extremes(s) {
+  if (!s.worst || !s.latest) return [];
+  if (s.worst.id === s.latest.id) return [['Most dense fog and latest arrival', s.worst]];
+  return [['Most dense fog', s.worst], ['Latest arrival', s.latest]];
+}
+
+/**
+ * The API's what-if checks for the drive on view, and only that one. Hidden when the API is too
+ * old to send any; a start without its own checks says so instead of borrowing another's.
+ */
+export function renderRobustness({ section, when, body }, plan, trip) {
+  section.hidden = !plan.stability;
+  if (section.hidden) {
     body.replaceChildren();
     return;
   }
-  section.hidden = false;
-  const p = plan.planned;
-  const lines = [];
-  if (plan.deadline) lines.push(`${s.meeting} of ${s.tested} tested scenarios still arrive by ${fmtTimeOn(plan.deadline.arriveByTs, p.depart)}.`);
-  else lines.push(`${s.tested} scenarios tested.`);
-  if (Number.isFinite(s.arriveMin) && Number.isFinite(s.arriveMax)) lines.push(`Arrival between ${fmtTimeOn(s.arriveMin, p.depart)} and ${fmtTimeOn(s.arriveMax, p.depart)}.`);
-  if (Number.isFinite(s.denseMin) && Number.isFinite(s.denseMax)) {
-    lines.push(Math.round(s.denseMin) === Math.round(s.denseMax) ? `Dense fog stays at ${fmtKm(s.denseMin)}.` : `Dense fog between ${fmtKm(s.denseMin)} and ${fmtKm(s.denseMax)}.`);
+  const at = (ts) => fmtEtaOn(ts, plan.planned.depart);
+  when.textContent = `If you leave at ${at(trip.depart)}`;
+  const s = stabilityFor(plan, trip.depart);
+  if (!s) {
+    body.replaceChildren(el('p', { class: 'robust-verdict is-none', text: 'No what-if checks are available for this start.' }));
+    return;
   }
-  const worst = s.worst && s.worst.id !== 'baseline'
-    ? `${s.worst.words}: arrive ${Number.isFinite(s.worst.arrive) ? fmtTimeOn(s.worst.arrive, p.depart) : 'later'}, ${Number.isFinite(s.worst.denseKm) ? `${fmtKm(s.worst.denseKm)} dense` : 'fog unknown'}${s.worst.complete === false ? ' (incomplete forecast)' : ''}.`
-    : null;
-  const tone = s.verdict.startsWith('Stable') ? 'good' : s.verdict.startsWith('Limited') ? 'none' : 'warn';
+  const summary = checksSummary(plan, trip);
+  const ranges = [
+    s.completeCount ? `Arrival between ${at(s.arriveMin)} and ${at(s.arriveMax)}.` : null,
+    s.completeCount ? (Math.round(s.denseMin) === Math.round(s.denseMax)
+      ? `Dense fog stays at ${fmtKm(s.denseMin)}.`
+      : `Dense fog between ${fmtKm(s.denseMin)} and ${fmtKm(s.denseMax)}.`) : null,
+  ].filter(Boolean);
   body.replaceChildren(...[
-    el('p', { class: `robust-verdict is-${tone}`, text: `${s.verdict} · leaving ${fmtTimeOn(target.depart, p.depart)}` }),
-    el('ul', { class: 'robust-lines' }, lines.map((line) => el('li', { text: line }))),
-    worst ? el('p', { class: 'robust-worst' }, el('strong', { text: 'Worst tested case. ' }), worst) : null,
-    el('details', { class: 'robust-all' },
-      el('summary', { text: 'Every scenario' }),
-      el('ul', {}, s.scenarios.map((sc) => el('li', {
-        text: `${sc.words}: arrive ${Number.isFinite(sc.arrive) ? fmtTimeOn(sc.arrive, p.depart) : '—'}, ${Number.isFinite(sc.denseKm) ? `${fmtKm(sc.denseKm)} dense` : 'fog unknown'}${plan.deadline && typeof sc.meetsDeadline === 'boolean' ? (sc.meetsDeadline ? ', on time' : ', late') : ''}${sc.complete === false ? ', incomplete forecast' : ''}.`,
-      })))),
+    el('p', { class: `robust-verdict is-${TONES[s.verdict.split(' ')[0]] ?? 'warn'}`, text: s.verdict }),
+    el('ul', { class: 'robust-lines' }, [summary.text, ...ranges].map((line) => el('li', { text: line }))),
+    ...extremes(s).map(([name, sc]) => el('p', { class: 'robust-worst' }, el('strong', { text: `${name}. ` }), `${sc.words}: ${scenarioText(plan, sc, at)}.`)),
+    el('ul', { class: 'robust-list' }, s.scenarios.map((sc) => el('li', { class: sc.complete && sc.meetsDeadline === false ? 'is-late' : '' },
+      el('span', { class: 'robust-what', text: sc.words }),
+      el('span', { class: 'robust-result', text: scenarioText(plan, sc, at) })))),
     el('p', { class: 'hint', text: 'These are what-if checks on the same forecast, not probabilities.' }),
   ].filter(Boolean));
 }

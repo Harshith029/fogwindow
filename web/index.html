@@ -14,10 +14,10 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Doto:wght@500..900&family=Geist:wght@300..700&family=Geist+Mono:wght@400..600&display=swap">
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
-  <link rel="stylesheet" href="styles.css?v=8">
+  <link rel="stylesheet" href="styles.css?v=9">
   <script defer src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
   <script defer src="config.js?v=5"></script>
-  <script type="module" src="app.js?v=8"></script>
+  <script type="module" src="app.js?v=9"></script>
 </head>
 <body>
   <a class="skip" href="#planner">Skip to the planner</a>
@@ -124,8 +124,9 @@
           <fieldset class="segmented">
             <legend class="sr-only">Which forecast</legend>
             <label><input type="radio" name="mode" value="live" checked><span>Live forecast<small>Next 2 days</small></span></label>
-            <label><input type="radio" name="mode" value="replay"><span>Replay 30 Dec 2025<small>A real foggy night</small></span></label>
+            <label><input type="radio" name="mode" value="replay"><span id="replay-name">Replay 30 Dec 2025<small>A real foggy night</small></span></label>
           </fieldset>
+          <input type="hidden" id="replayDate" name="replayDate" value="2025-12-29">
           <button id="go" class="cta" type="submit">
             <span>Find my fog window</span>
             <svg class="arrow" viewBox="0 0 20 20" aria-hidden="true" focusable="false"><path d="M4 10h11m0 0-4.5-4.5M15 10l-4.5 4.5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>
@@ -155,18 +156,22 @@
       </div>
 
       <div id="result-body" class="results-body">
+        <p id="link-note" class="link-note" role="status" hidden></p>
+
         <article id="verdict" class="verdict card" data-reveal aria-labelledby="verdict-title"></article>
 
         <section id="compare" class="compare" aria-label="Compare start times" hidden></section>
 
-        <section id="why" class="card why" data-reveal aria-labelledby="why-title"></section>
-
-        <section class="card" data-reveal aria-labelledby="strip-title">
-          <header class="card-head">
-            <p class="eyebrow">Try another start time</p>
-            <h2 id="strip-title">Fewer lit dots, less fog.</h2>
-            <p class="hint">Each column is a departure, 30 minutes apart. The taller and redder it is, the more fog you'd drive through. Tap one, or drag the slider, to see that drive.</p>
+        <section id="drive" class="card" data-reveal aria-labelledby="drive-title">
+          <header class="drive-head">
+            <div class="drive-now">
+              <p class="eyebrow">The drive on view</p>
+              <h2 id="drive-title" tabindex="-1">Pick a start time</h2>
+              <p id="drive-day" class="drive-day"></p>
+            </div>
+            <button type="button" id="back-to-cards" class="btn btn-ghost btn-sm" hidden>Compare start times</button>
           </header>
+          <p class="hint">Each column is a departure, 30 minutes apart. The taller and redder it is, the more fog you'd drive through. Tap one, or drag the slider, to see that drive.</p>
           <div id="strip" class="strip" role="group" aria-label="Departure times"></div>
           <div class="sim" id="sim">
             <div class="sim-rail">
@@ -175,10 +180,19 @@
               <div class="sim-marks" id="sim-marks" aria-hidden="true"></div>
             </div>
             <div class="sim-foot">
-              <p id="selected" class="selected" aria-live="polite"></p>
+              <ul id="sim-key" class="sim-key" aria-label="Marked start times"></ul>
               <button type="button" id="sim-reset" class="btn btn-ghost btn-sm">Reset to recommended</button>
             </div>
+            <p id="selected" class="selected"></p>
           </div>
+        </section>
+
+        <section id="robust" class="card" data-reveal aria-labelledby="robust-title" hidden>
+          <header class="card-head">
+            <p id="robust-when" class="eyebrow">If you leave at this time</p>
+            <h2 id="robust-title">What if the day doesn't go to plan?</h2>
+          </header>
+          <div id="robust-body"></div>
         </section>
 
         <section class="card" data-reveal aria-labelledby="timeline-title">
@@ -211,13 +225,7 @@
           </section>
         </div>
 
-        <section id="robust" class="card" data-reveal aria-labelledby="robust-title" hidden>
-          <header class="card-head">
-            <p class="eyebrow">How robust is this departure?</p>
-            <h2 id="robust-title">What if the day doesn't go to plan?</h2>
-          </header>
-          <div id="robust-body"></div>
-        </section>
+        <section id="why" class="card why" data-reveal aria-labelledby="why-title"></section>
       </div>
     </section>
 
@@ -234,6 +242,13 @@
           <span class="night-row is-bad"><span class="night-time">5:00</span><span>254 km of dense fog</span></span>
           <span class="night-row is-good"><span class="night-time">10:30</span><span>No fog at all</span></span>
           <span class="night-cta">Replay this morning</span>
+        </button>
+        <button type="button" class="night card" data-reveal data-replay data-from="Delhi" data-to="Lucknow" data-leave="05:00" data-arrive-by="15:00">
+          <span class="night-route">Delhi → Lucknow by 3 pm</span>
+          <span class="night-date">Fixed arrival · 30 Dec 2025</span>
+          <span class="night-row"><span>The clearest start is too late. Which one still makes it?</span></span>
+          <span class="night-row"><span>And what if the fog lingers, or you drive slower?</span></span>
+          <span class="night-cta">Replay this deadline</span>
         </button>
         <button type="button" class="night card" data-reveal data-replay data-from="Noida" data-to="Gurugram" data-leave="07:00">
           <span class="night-route">Noida → Gurugram</span>
