@@ -1,13 +1,43 @@
 // Shared test helpers: the recorded Delhi to Lucknow replay, stub upstream answers
 // built from it, a URL-routing fetch stub and an in-memory cache client. No network.
 import { readFileSync } from 'node:fs';
-import { levelFromVisibility } from '../../src/fog.mjs';
+import { levelFromVisibility, normalizeKm, stretchLengths } from '../../src/fog.mjs';
+import { scorePlan } from '../../src/plan.mjs';
+import { istMidnightTs } from '../../src/time.mjs';
+import { resolveDeadline } from '../../src/window.mjs';
 
 export const HOUR = 3600;
 
 export const fixture = JSON.parse(
   readFileSync(new URL('./delhi-lucknow-2025-12-29.json', import.meta.url), 'utf8'),
 );
+
+/** Unix time of an IST clock time on the recorded trip's morning, 30 Dec 2025. */
+export const at = (clock) => istMidnightTs('2025-12-30') + Number(clock.slice(0, 2)) * 3600 + Number(clock.slice(3)) * 60;
+export const LEAVE_TS = at('05:00');
+
+/** The recorded trip through the real engine, with any deadline. over: other scorePlan inputs. */
+export function scoreFixture(deadlineInput = { arriveByMinutes: 15 * 60, bufferMin: 0 }, over = {}) {
+  const points = normalizeKm(fixture.points, fixture.route.distanceKm);
+  const road = {
+    source: 'osrm',
+    distanceKm: fixture.route.distanceKm,
+    durationSec: fixture.route.durationSec,
+    coords: fixture.route.geometry.map(([lat, lon]) => ({ lat, lon })),
+  };
+  return scorePlan({
+    grid: fixture.grid,
+    road,
+    points,
+    stretches: stretchLengths(points),
+    baseSpeedKmh: road.distanceKm / (road.durationSec / 3600),
+    requestedTs: LEAVE_TS,
+    flexHours: 6,
+    nowTs: fixture.now,
+    deadline: resolveDeadline({ requestedTs: LEAVE_TS, leaveMinutes: 300, ...deadlineInput }),
+    ...over,
+  });
+}
 
 /** A visibility that maps to the given level on its own (no humidity boost). */
 const TYPICAL_VISIBILITY = Object.freeze([20000, 800, 350, 120, 30]);

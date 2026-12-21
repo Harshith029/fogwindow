@@ -26,15 +26,24 @@ export function halfwayIndex(pointKm) {
   );
 }
 
-function runScenario(scenario, { grid, stretches, baseSpeedKmh, departTs, breakIndex, latestArrival }) {
-  const trip = simulateTrip({
+/** One scenario's drive. trips holds starts the planner has already driven, so those aren't driven twice. */
+function driveScenario(scenario, { grid, stretches, baseSpeedKmh, departTs, breakIndex, trips }) {
+  const startTs = departTs + (scenario.delaySec ?? 0);
+  const movesOnlyTheStart = !scenario.lagSec && !scenario.speedScale && !scenario.stopSec;
+  const known = movesOnlyTheStart ? trips?.get(startTs) : undefined;
+  return known ?? simulateTrip({
     grid,
     stretches,
-    departTs: departTs + (scenario.delaySec ?? 0),
+    departTs: startTs,
     baseSpeedKmh: baseSpeedKmh * (scenario.speedScale ?? 1),
     lagSec: scenario.lagSec ?? 0,
     stop: scenario.stopSec ? { index: breakIndex, seconds: scenario.stopSec } : null,
   });
+}
+
+function runScenario(scenario, context) {
+  const { latestArrival } = context;
+  const trip = driveScenario(scenario, context);
   const judged = latestArrival != null && trip.complete;
   return {
     id: scenario.id,
@@ -58,8 +67,13 @@ function worstOf(results) {
   );
 }
 
+/** The scenario arriving last; list order breaks a tie. It is often not the one with the most dense fog. */
+function latestOf(results) {
+  return results.reduce((latest, r) => (latest === null || r.arrive > latest.arrive ? r : latest), null);
+}
+
 /**
- * Every scenario for one departure, plus a summary. Ranges and worst use complete
+ * Every scenario for one departure, plus a summary. Ranges, worst and latest use complete
  * scenarios only (an incomplete one has unknown km); null when none is complete.
  */
 export function scenariosFor(departTs, context) {
@@ -69,6 +83,7 @@ export function scenariosFor(departTs, context) {
   const dense = complete.map((s) => s.denseKm);
   const range = (values, pick) => (values.length ? pick(...values) : null);
   return {
+    depart: departTs,
     scenarios,
     tested: scenarios.length,
     completeCount: complete.length,
@@ -78,12 +93,14 @@ export function scenariosFor(departTs, context) {
     denseMin: range(dense, Math.min),
     denseMax: range(dense, Math.max),
     worst: worstOf(complete)?.id ?? null,
+    latest: latestOf(complete)?.id ?? null,
   };
 }
 
 /**
  * Stability for each distinct departure, keyed by its unix time as a string.
- * context: { grid, stretches, baseSpeedKmh, pointKm, latestArrival }.
+ * context: { grid, stretches, baseSpeedKmh, pointKm, latestArrival, trips? }, where trips
+ * maps a departure to its as-forecast trip on the same grid, stretches and speed.
  */
 export function stabilityFor(departures, { pointKm, ...rest }) {
   const context = { ...rest, breakIndex: halfwayIndex(pointKm) };

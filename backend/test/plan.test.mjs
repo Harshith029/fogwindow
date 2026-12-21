@@ -3,11 +3,9 @@
 import assert from 'node:assert/strict';
 import { afterEach, before, test } from 'node:test';
 import { createCache } from '../src/cache.mjs';
-import { normalizeKm, stretchLengths } from '../src/fog.mjs';
-import { planTrip, scorePlan } from '../src/plan.mjs';
+import { planTrip } from '../src/plan.mjs';
 import { istClock, istMidnightTs } from '../src/time.mjs';
-import { resolveDeadline } from '../src/window.mjs';
-import { allFinite, fixture, fixtureFetch, jsonResponse, memoryClient } from './fixtures/support.mjs';
+import { allFinite, at, fixture, fixtureFetch, jsonResponse, memoryClient, scoreFixture } from './fixtures/support.mjs';
 
 const realFetch = globalThis.fetch;
 let handler;
@@ -21,34 +19,10 @@ afterEach(() => {
   globalThis.fetch = realFetch;
 });
 
-const LEAVE_TS = istMidnightTs('2025-12-30') + 5 * 3600;
-const at = (clock) => istMidnightTs('2025-12-30') + Number(clock.slice(0, 2)) * 3600 + Number(clock.slice(3)) * 60;
 const QUERY = Object.freeze({
   from: 'Delhi', to: 'Lucknow', mode: 'replay', replayDate: '2025-12-29',
   leave: '05:00', day: 'tomorrow', flex: '6', arriveBy: '15:00', buffer: '0',
 });
-
-function scoreFixture(deadlineInput = { arriveByMinutes: 15 * 60, bufferMin: 0 }) {
-  const points = normalizeKm(fixture.points, fixture.route.distanceKm);
-  const road = {
-    source: 'osrm',
-    distanceKm: fixture.route.distanceKm,
-    durationSec: fixture.route.durationSec,
-    coords: fixture.route.geometry.map(([lat, lon]) => ({ lat, lon })),
-  };
-  const deadline = resolveDeadline({ requestedTs: LEAVE_TS, leaveMinutes: 300, ...deadlineInput });
-  return scorePlan({
-    grid: fixture.grid,
-    road,
-    points,
-    stretches: stretchLengths(points),
-    baseSpeedKmh: road.distanceKm / (road.durationSec / 3600),
-    requestedTs: LEAVE_TS,
-    flexHours: 6,
-    nowTs: fixture.now,
-    deadline,
-  });
-}
 
 const tripAt = (plan, ts) => plan.candidates.find((c) => c.depart === ts);
 const near = (actual, expected, tolerance, label) =>
@@ -118,18 +92,40 @@ test('every trip carries the full fog breakdown, and the categories add up to th
   }
 });
 
-test('stability is reported for the original, within-deadline and lowest-exposure departures', () => {
+test('stability covers every departure, the original, within-deadline and lowest-exposure ones included', () => {
   const plan = scoreFixture();
-  const keys = Object.keys(plan.stability).sort();
-  assert.deepEqual(keys, [at('05:00'), at('07:30'), at('10:30')].map(String).sort());
-  const within = plan.stability[String(at('07:30'))];
-  assert.equal(within.tested, 7);
-  const baseline = within.scenarios.find((s) => s.id === 'baseline');
-  assert.equal(baseline.arrive, tripAt(plan, at('07:30')).arrive);
-  assert.equal(baseline.denseKm, tripAt(plan, at('07:30')).denseKm);
-  assert.equal(within.meetingDeadline, within.scenarios.filter((s) => s.meetsDeadline === true).length);
-  assert.ok(within.denseMax >= within.denseMin);
+  const keys = Object.keys(plan.stability);
+  for (const clock of ['05:00', '07:30', '10:30']) assert.ok(keys.includes(String(at(clock))), clock);
+  assert.deepEqual(keys.map(Number).sort((a, b) => a - b), plan.candidates.map((c) => c.depart));
+  for (const trip of plan.candidates) {
+    const where = istClock(trip.depart);
+    const checks = plan.stability[String(trip.depart)];
+    assert.equal(checks.depart, trip.depart, where);
+    assert.equal(checks.tested, 7, where);
+    assert.equal(checks.completeCount, 7, where);
+    const baseline = checks.scenarios.find((s) => s.id === 'baseline');
+    assert.equal(baseline.arrive, trip.arrive, where);
+    assert.equal(baseline.denseKm, trip.denseKm, where);
+    assert.equal(baseline.meetsDeadline, trip.meetsDeadline, where);
+    assert.equal(checks.meetingDeadline, checks.scenarios.filter((s) => s.meetsDeadline === true).length, where);
+    assert.ok(checks.denseMax >= checks.denseMin, where);
+  }
   assert.ok(allFinite(plan));
+});
+
+test('a planned start the forecast only partly covers still gets its own, incomplete, what-ifs', () => {
+  // Cut the forecast off an hour before the last start of the day would arrive.
+  const { grid } = fixture;
+  const lateStart = scoreFixture().candidates.at(-1);
+  const hours = Math.floor((lateStart.arrive - grid.start) / grid.step) - 1;
+  const short = { ...grid, levels: grid.levels.map((row) => row.slice(0, hours)) };
+  const plan = scoreFixture({ arriveByMinutes: null, bufferMin: 0 }, { grid: short, requestedTs: lateStart.depart });
+  assert.equal(plan.planned.complete, false);
+  assert.ok(!plan.candidates.some((c) => c.depart === lateStart.depart));
+  const checks = plan.stability[String(lateStart.depart)];
+  assert.equal(checks.depart, lateStart.depart);
+  assert.ok(checks.completeCount < checks.tested);
+  assert.equal(checks.scenarios.find((s) => s.id === 'baseline').complete, false);
 });
 
 test('an impossible deadline reports lateness and the earliest arrival instead', () => {
@@ -139,6 +135,19 @@ test('an impossible deadline reports lateness and the earliest arrival instead',
   assert.equal(earliest.arrive, Math.min(...plan.candidates.map((c) => c.arrive)));
   assert.ok(plan.candidates.every((c) => c.meetsDeadline === false && c.slackMin < 0));
   assert.match(plan.notes.join(' '), /No departure in your window arrives by 08:30/);
+  assert.equal(plan.recommendations.moreMargin, null);
+  assert.equal(plan.margin.status, 'no-on-time-start');
+  // The earliest arrival leaves the night before, so its clock time comes with the date.
+  assert.equal(istClock(earliest.depart), '23:00');
+  assert.match(plan.notes.join(' '), /leaving 23:00 on 2025-12-29\.$/);
+});
+
+test('the note rounds the arrival up, as the page does', () => {
+  const plan = scoreFixture({ arriveByMinutes: 9 * 60, bufferMin: 30 });
+  const earliest = tripAt(plan, plan.recommendations.earliestArrival);
+  assert.notEqual(earliest.arrive % 60, 0, 'needs an arrival between two minutes');
+  const shown = plan.notes.join(' ').match(/earliest arrival is (\d\d:\d\d)/)[1];
+  assert.equal(shown, istClock(Math.ceil(earliest.arrive / 60) * 60));
 });
 
 test('the full request: handler, stubbed upstreams, recorded forecast', async () => {
@@ -157,7 +166,11 @@ test('the full request: handler, stubbed upstreams, recorded forecast', async ()
   assert.equal(data.grid.fetchedAt, undefined);
   assert.deepEqual(data.window, { start: at('05:00') - 6 * 3600, end: at('05:00') + 6 * 3600, stepMin: 30 });
   assert.equal(data.requestedDepart, at('05:00'));
+  assert.equal(data.recommendations.moreMargin, at('07:00'));
+  assert.equal(data.margin.status, 'found');
+  // Checking every departure must not cost a single extra upstream call, nor a huge answer.
   assert.deepEqual(calls.map((c) => c.kind).sort(), ['forecast', 'geocode', 'geocode', 'route']);
+  assert.ok(Buffer.byteLength(res.body) < 90 * 1024, `the answer is ${Buffer.byteLength(res.body)} bytes`);
 });
 
 test('a plan without arriveBy keeps the old contract and has no deadline fields set', async () => {

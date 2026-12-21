@@ -28,3 +28,15 @@ export function isRealDate(dateString) {
 export function istClock(ts) {
   return new Date((ts + IST_OFFSET_SECONDS) * 1000).toISOString().slice(11, 16);
 }
+
+/**
+ * An estimated arrival rounded up to the next whole minute, as the web app shows it.
+ * Rounding down could print the deadline's own time for a drive that misses it by seconds.
+ */
+export const etaMinute = (ts) => Math.ceil(ts / 60) * 60;
+
+/** HH:MM, plus the date when it falls on another day than refTs: "23:30 on 2025-12-29". */
+export function istClockOn(ts, refTs) {
+  const day = istDateString(ts);
+  return day === istDateString(refTs) ? istClock(ts) : `${istClock(ts)} on ${day}`;
+}

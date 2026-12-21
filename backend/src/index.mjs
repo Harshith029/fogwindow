@@ -89,17 +89,20 @@ export async function handler(event, context) {
     if (path === '/api/plan') {
       const budget = budgetFromContext(context);
       const data = await planTrip(event.queryStringParameters || {}, undefined, { budget });
+      const response = json(200, { ok: true, data }, 120);
       console.log(JSON.stringify({
         msg: 'plan',
         mode: data.mode,
         km: data.route.distanceKm,
         candidates: data.candidates.length,
         incomplete: data.incomplete.length,
+        checked: Object.keys(data.stability).length,
         deadline: data.deadline !== null,
         cache: data.cache,
+        bytes: Buffer.byteLength(response.body),
         ms: Date.now() - started,
       }));
-      return json(200, { ok: true, data }, 120);
+      return response;
     }
     return await serveStatic(path);
   } catch (err) {

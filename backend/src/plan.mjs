@@ -3,9 +3,10 @@ import { UNLIMITED } from './budget.mjs';
 import { cached as defaultCached } from './cache.mjs';
 import { UserError } from './errors.mjs';
 import { normalizeKm, planDepartures, round1, samplePolyline, stretchLengths } from './fog.mjs';
+import { moreMargin } from './margin.mjs';
 import { stabilityFor } from './scenarios.mjs';
 import { forecastGrid, geocode, route } from './sources.mjs';
-import { istClock, istDateString, istMidnightTs, SECONDS_PER_DAY } from './time.mjs';
+import { etaMinute, istClockOn, istDateString, istMidnightTs, SECONDS_PER_DAY } from './time.mjs';
 import { parsePlanQuery } from './validate.mjs';
 import { departureWindow, resolveDeadline } from './window.mjs';
 
@@ -66,8 +67,9 @@ function checkRoad(road) {
 
 function planNotes({ requestedTs, plan, deadline }) {
   const notes = [];
+  const clock = (ts) => istClockOn(ts, requestedTs);
   if (plan.planned.depart !== requestedTs) {
-    notes.push(`That departure time has already passed, so the plan starts from ${istClock(plan.planned.depart)}.`);
+    notes.push(`That departure time has already passed, so the plan starts from ${clock(plan.planned.depart)}.`);
   }
   if (!plan.planned.complete) {
     notes.push('Part of your planned drive is beyond the forecast, so it shows as unknown.');
@@ -76,8 +78,8 @@ function planNotes({ requestedTs, plan, deadline }) {
     notes.push('No departure in your window is fully covered by the forecast yet, so there is no recommendation.');
   } else if (deadline && plan.earliestArrival) {
     notes.push(
-      `No departure in your window arrives by ${istClock(deadline.latestArrival)}. ` +
-        `The earliest arrival is ${istClock(plan.earliestArrival.arrive)}, leaving ${istClock(plan.earliestArrival.depart)}.`,
+      `No departure in your window arrives by ${clock(deadline.latestArrival)}. ` +
+        `The earliest arrival is ${clock(etaMinute(plan.earliestArrival.arrive))}, leaving ${clock(plan.earliestArrival.depart)}.`,
     );
   }
   return notes;
@@ -87,16 +89,25 @@ function planNotes({ requestedTs, plan, deadline }) {
 export function scorePlan({ grid, road, points, stretches, baseSpeedKmh, requestedTs, flexHours, nowTs, deadline }) {
   const latestArrival = deadline?.latestArrival ?? null;
   const plan = planDepartures({ grid, stretches, baseSpeedKmh, plannedTs: requestedTs, flexHours, nowTs, latestArrival });
+  // The planned start is listed too: it can be incomplete, and then it isn't a candidate.
+  const stability = stabilityFor([plan.planned.depart, ...plan.candidates.map((c) => c.depart)], {
+    grid,
+    stretches,
+    baseSpeedKmh,
+    pointKm: points.map((p) => p.km),
+    latestArrival,
+    trips: new Map(plan.candidates.map((c) => [c.depart, c])),
+  });
+  const margin = deadline
+    ? moreMargin({ candidates: plan.candidates, stability, recommended: plan.withinDeadline, plannedDepart: plan.planned.depart })
+    : null;
   const recommendations = {
     original: plan.planned.depart,
     lowestExposure: plan.best?.depart ?? null,
     withinDeadline: plan.withinDeadline?.depart ?? null,
     earliestArrival: plan.earliestArrival?.depart ?? null,
+    moreMargin: margin?.depart ?? null,
   };
-  const stability = stabilityFor(
-    [recommendations.original, recommendations.withinDeadline, recommendations.lowestExposure],
-    { grid, stretches, baseSpeedKmh, pointKm: points.map((p) => p.km), latestArrival },
-  );
   return {
     route: {
       source: road.source,
@@ -112,6 +123,7 @@ export function scorePlan({ grid, road, points, stretches, baseSpeedKmh, request
     incomplete: plan.incomplete,
     notes: planNotes({ requestedTs, plan, deadline }),
     recommendations,
+    margin,
     stability,
   };
 }

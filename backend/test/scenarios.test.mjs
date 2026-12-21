@@ -98,6 +98,34 @@ test('stability is keyed by departure, once per distinct time', () => {
   const r = route();
   const result = stabilityFor([8 * HOUR, null, 8 * HOUR, 9 * HOUR], { ...r, latestArrival: null });
   assert.deepEqual(Object.keys(result), [String(8 * HOUR), String(9 * HOUR)]);
+  for (const [key, checks] of Object.entries(result)) assert.equal(String(checks.depart), key);
+});
+
+test('the latest arrival is reported apart from the most dense fog', () => {
+  const r = route();
+  // Leaving 05:50, late fog costs 20 km of dense fog, but leaving 30 min late arrives last.
+  const result = scenariosFor(5 * HOUR + 50 * MIN, { ...r, breakIndex: 1, latestArrival: null });
+  const s = byId(result);
+  assert.equal(result.worst, 'fogLater30');
+  assert.equal(result.latest, 'delay30');
+  assert.equal(s.delay30.arrive, result.arriveMax);
+  assert.ok(s[result.worst].arrive < s[result.latest].arrive);
+  assert.ok(s[result.latest].denseKm < s[result.worst].denseKm);
+});
+
+test('trips already driven are reused, and the answer is the same as driving them again', () => {
+  const r = route();
+  const departures = [5 * HOUR, 5.5 * HOUR, 6 * HOUR, 6.5 * HOUR];
+  const trips = new Map(departures.map((departTs) => [departTs, simulateTrip({ ...r, departTs })]));
+  const context = { ...r, latestArrival: 8 * HOUR };
+  assert.deepEqual(stabilityFor(departures, { ...context, trips }), stabilityFor(departures, context));
+
+  // A marked trip shows where the reuse happens: the baseline, and the 30 min late start.
+  const marked = new Map([...trips].map(([ts, trip]) => [ts, { ...trip, denseKm: 1000 + ts }]));
+  const s = byId(stabilityFor([5 * HOUR], { ...context, trips: marked })[5 * HOUR]);
+  assert.equal(s.baseline.denseKm, 1000 + 5 * HOUR);
+  assert.equal(s.delay30.denseKm, 1000 + 5.5 * HOUR);
+  for (const id of ['fogLater30', 'fogLater60', 'slower10', 'slower20', 'break20']) assert.ok(s[id].denseKm < 1000, id);
 });
 
 test('the break is at the checkpoint nearest half the distance', () => {
@@ -114,4 +142,5 @@ test('with no complete scenario the summary is null, not zero', () => {
   assert.equal(result.arriveMin, null);
   assert.equal(result.denseMax, null);
   assert.equal(result.worst, null);
+  assert.equal(result.latest, null);
 });
