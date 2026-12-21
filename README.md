@@ -208,3 +208,5 @@ scripts/offline-server.mjs The real API on one recorded night, for tests without
 ## Credits
 
 Weather data: [Open-Meteo.com](https://open-meteo.com/) (CC BY 4.0). Roads: [OSRM](https://project-osrm.org/), © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors (ODbL). Map: [Leaflet](https://leafletjs.com/).
+
+AI tools: we used Claude Code for development and OpenAI Codex for testing and review. The demo uses Sarvam AI narration.

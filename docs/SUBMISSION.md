@@ -57,6 +57,9 @@ Forecasts can be wrong and fog can form fast. Checkpoints are about 20 km apart 
 NEXT
 Morning fog alerts for a saved daily commute, Hindi, and fleet planning for bus and truck operators.
 
+AI TOOLS
+We used Claude Code for development and OpenAI Codex for testing and review. The demo uses Sarvam AI narration.
+
 Live app: https://ddb8k5861l.execute-api.ap-south-1.amazonaws.com
 Code: https://github.com/Harshith029/fogwindow
 Data: forecasts by Open-Meteo (CC BY 4.0); routing by OSRM on OpenStreetMap data (© OpenStreetMap contributors, ODbL).
