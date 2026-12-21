@@ -11,43 +11,45 @@ The project answers as entered in the form. Replay figures are modelled from arc
 ## What does your project do?
 
 ```text
-FogWindow tells you when to leave so you don't drive into dense fog. It is built for North India's winter fog belt, from a 40 km office commute to a 500 km highway trip.
+FogWindow tells drivers in North India's winter fog belt when to leave, so they meet the least dense fog at the hour they actually reach each stretch of road. From a 38 km office commute to a 487 km highway trip, it replaces "leave after 9 am" guesswork with a planned start.
+
+TRY IT IN 10 SECONDS (opens the wedding example below)
+https://ddb8k5861l.execute-api.ap-south-1.amazonaws.com/?from=Delhi&to=Lucknow&day=tomorrow&leave=05%3A00&flex=6&mode=replay&replayDate=2025-12-29&arriveBy=15%3A00
 
 THE PROBLEM
-From December to February, dense fog settles over the plains from Punjab to Bihar, and fog pile-ups on expressways such as the Agra–Lucknow make headlines every winter. The best advice drivers get is a rule of thumb: "leave after 9 am". But fog does not lift everywhere at once. A 500 km drive crosses several fog banks that clear at different hours, and a weather app shows the fog where you are now, not where you will be at 7:40 am. Neither answers the question a driver actually has: what will I meet on each stretch, at the hour I get there?
+From December to February, dense fog settles over the plains from Punjab to Bihar, and fog pile-ups on expressways such as the Agra–Lucknow make headlines every winter. The best advice drivers get is a rule of thumb: "leave after 9 am". But fog doesn't lift everywhere at once. A 500 km drive crosses several fog banks that clear at different hours, and a weather app shows the fog where you are now, not where you'll be at 7:40 am. No one answers the driver's real question: what will I meet on each stretch, at the hour I get there?
 
-THE IDEA
+THE INSIGHT
 Fog is a time-and-distance problem, not a map problem. So FogWindow simulates the drive itself, one start time at a time.
 
 HOW IT WORKS
-1. Enter From, To, your planned start (IST), how flexible you are (±2 to ±12 hours) and, if you like, a time you must arrive by.
+1. Enter From, To, your planned start (IST), how flexible you are (±2 to ±12 hours) and, optionally, the time you must arrive by, with a buffer.
 2. FogWindow routes the drive over OpenStreetMap roads (OSRM) and places a checkpoint about every 20 km.
 3. For each checkpoint it fetches the hourly visibility, humidity and wind forecast (Open-Meteo) and maps it to IMD fog levels: shallow, moderate, dense, very dense.
 4. It simulates every start in your window, 30 minutes apart, slowing down in fog, so each stretch is checked at the hour you would reach it.
-5. It ranks the starts by dense-fog km, then overall fog exposure, then closeness to your plan. With an arrive-by time it picks the least foggy start that still arrives on time, or says plainly that none can.
+5. It ranks the starts by dense-fog km, then overall fog, then closeness to your plan. With a deadline it keeps only the starts that arrive on time, or says plainly that none can.
 6. It stress-tests every start 7 ways: as forecast, fog lingering 30 or 60 minutes longer, driving 10% or 20% slower, a 20-minute break, and leaving 30 minutes late.
-7. If the least foggy on-time start is fragile, it also offers one with more time to spare: on time in at least 5 of the 7 what-ifs, at least 10 more minutes in hand, and its extra fog stated. That is a rule of thumb, not a safety limit.
+7. When another on-time start holds up better (on time in at least 5 of the 7 what-ifs, with at least 10 more minutes in hand), it shows both and asks: less fog or more time to spare?
 
 WHAT YOU SEE
-- A plain verdict, e.g. "Leave at 7:30 am instead of 5:00 am", with dense fog, arrival time and the cost against your plan, labelled with the forecast it is based on.
-- Cards comparing your plan, the recommended start, a start with more time to spare and the least-fog start, and a plain-language "why". Tap a card and the whole page shows that drive.
-- A bar for every start time and a slider: drag it and the fog chart, route map and fog timeline follow.
-- A distance × time chart with your drive drawn through the fog.
-- How well each start holds up: how many what-ifs still arrive on time, the most dense fog and the latest arrival.
-- One-tap WhatsApp sharing with a link that reopens the same drive, because trips in India are planned in family and office groups.
+- A verdict labelled with the forecast it is based on. When there's a real trade-off, two starts side by side with equal weight: departure, arrival, dense fog, minutes to spare and how many of the 7 tested scenarios still meet your deadline, plus one sentence that states the trade.
+- A bar for every start and a slider. The distance × time fog chart, the route map coloured by fog and the fog timeline all follow it.
+- Cards for your plan, the least-fog start before your deadline, the start with more time to spare and the least-fog start overall. Tap one and the whole page shows that drive.
+- "What if the day doesn't go to plan?": how the chosen start holds up under the 7 what-ifs.
+- WhatsApp sharing with a link that reopens the exact drive and date, because trips in India are planned in family and office groups.
+- Unknown stays unknown: if the forecast doesn't cover part of a drive, FogWindow says so instead of guessing.
 
 REPLAY ESTIMATES: THE FOGGY MORNING OF 30 DEC 2025
-Replay mode re-runs archived forecast data for that morning. These are modelled estimates, not observed road conditions.
-- Delhi → Lucknow (487 km), a family drive to a 3 pm wedding. Leave at 5:00 am: 254 km of dense fog, arriving 1:34 pm. Leave at 10:30 am: no fog forecast on the route, but you arrive at 4:08 pm, 2 h 34 min later, and miss the wedding.
-- Add "arrive by 3 pm" and FogWindow picks 7:30 am: 132 km of dense fog, about half, arriving 2:46 pm. The "leave after 9" rule still meets 71 km of dense fog and arrives late, at 3:28 pm.
-- It is upfront about that pick: only 2 of the 7 what-ifs still arrive by 3 pm, and if fog lingers an hour longer you arrive at 3:22 pm. So it also offers 7:00 am: arriving 2:24 pm and on time in 5 of the 7, at the cost of 20 km more dense fog.
-- Noida → Gurugram commute: a 7:00 am start meets dense fog for all 38 km. FogWindow suggests 11:00 am, with no fog forecast, arriving 3 h 14 min later.
+Replay mode re-runs the archived forecast for that morning. These are modelled estimates, not observed road conditions.
+- Delhi → Lucknow (487 km), a family driving to a 3 pm wedding. Leave at 5:00 am: 254 km of dense fog, arriving 1:34 pm. Leave at 10:30 am: no fog in the forecast, but you arrive at 4:08 pm, 2 h 34 min later, and miss the wedding. The "leave after 9" rule still meets 71 km of dense fog and arrives late, at 3:28 pm.
+- Add "arrive by 3 pm" and FogWindow asks: less fog or more time to spare? 7:30 am meets 132 km of dense fog, about half, and arrives 2:46 pm, but only 2 of the 7 tested scenarios still make 3 pm (if fog lingers an hour longer, you arrive at 3:22 pm). 7:00 am arrives 2:24 pm and makes it in 5 of 7, for 20 km more dense fog. The family chooses, with the numbers in front of them.
+- Noida → Gurugram commute: a 7:00 am start meets dense fog for all 38 km. FogWindow suggests 11:00 am, with no fog in the forecast, arriving 3 h 14 min later.
 
 DOES IT HOLD UP?
 We replayed 8 routes on 10 winter mornings (Dec 2025 to Feb 2026) through the live API: 2,000 departures. The planned start met dense fog on 53 of the 80 route-mornings, 6,222 km in all. Leaving at 9:00 still met it on 39, 1,852 km. FogWindow's pick met 126 km, 98% less than the planned start, and arrived a median 2 h 51 min later. The pick ranks dense fog first in the same forecast it is scored on, so this shows how much fog the ranking can avoid and what that costs in time, not observed fog. Method and every case: docs/EVALUATION.md in the repo.
 
 TESTED
-115 automated tests (fog maths, planning, what-ifs, data sources, input validation, the HTTP handler, the page's own numbers and links), 304 offline browser checks (every start time, card and shared link, with the layout checked at 11 screen widths), and 106 browser checks against the live site at phone and desktop sizes. Strict Content Security Policy, no sign-up.
+115 automated backend tests, 326 offline browser checks (every start time, card and shared link, with the layout checked at 11 screen widths from 320 to 1440 px) and 106 browser checks against the live site. Strict Content Security Policy, no sign-up.
 
 LIMITS
 Forecasts can be wrong and fog can form fast. Checkpoints are about 20 km apart on hourly data, and speeds in fog are planning assumptions. FogWindow is a planning aid, not a guarantee: always drive to the conditions you see.
@@ -57,19 +59,20 @@ Morning fog alerts for a saved daily commute, Hindi, and fleet planning for bus 
 
 Live app: https://ddb8k5861l.execute-api.ap-south-1.amazonaws.com
 Code: https://github.com/Harshith029/fogwindow
+Data: forecasts by Open-Meteo (CC BY 4.0); routing by OSRM on OpenStreetMap data (© OpenStreetMap contributors, ODbL).
 ```
 
 ## How did you use AWS in your project?
 
 ```text
-FogWindow runs serverless on AWS in ap-south-1 (Mumbai), close to its users in North India. Every request follows one path:
+FogWindow runs serverless on AWS in ap-south-1 (Mumbai), close to its users in North India. Every request takes one path:
 
-Browser → Amazon API Gateway (HTTP API) → AWS Lambda on Graviton → Amazon DynamoDB cache → OSRM and Open-Meteo only on a cache miss
+Browser → Amazon API Gateway (HTTP API) → AWS Lambda (Graviton) → Amazon DynamoDB cache → OSRM and Open-Meteo only on a cache miss
 
 AWS SERVICES
 - Amazon API Gateway (HTTP API): the single public HTTPS endpoint. GET routes only, throttled at 10 requests/s with a burst of 20, so traffic can't run up a bill or overload the free data APIs we rely on.
-- AWS Lambda (Node.js 22, arm64 Graviton, 512 MB): one function does all the work. It finds the places, routes the drive, places a checkpoint about every 20 km, fetches each checkpoint's hourly forecast, simulates every start in the window, ranks them and runs the 7 what-if checks on each. The same function serves the web app, so the whole product is one URL with no separate hosting.
-- Amazon DynamoDB (on-demand, Time to Live, encrypted at rest): a read-through cache. Places are kept 30 days, routes 7 days, live forecasts 30 minutes and archived replays 30 days, each expiring on its own. If the cache fails, the plan still runs.
+- AWS Lambda (Node.js 22, arm64 Graviton, 512 MB, 29 s timeout): one function does all the work. It finds the places, routes the drive, places a checkpoint about every 20 km, fetches each checkpoint's hourly forecast, then simulates every start in the window and stress-tests each one 7 ways. For the default ±6 hour window that is 25 starts × 7 scenarios = 175 simulated drives per plan. The same function serves the web app, so the whole product is one URL with no separate hosting.
+- Amazon DynamoDB (on-demand, Time to Live, encrypted at rest): a read-through cache. Places are kept 30 days, routes 7 days, live forecasts 30 minutes and archived replays 30 days, each expiring on its own. Every read also checks the expiry, so a stale forecast is never served, and if the cache fails the plan still runs.
 - AWS IAM: a least-privilege role that can only call dynamodb:GetItem and dynamodb:PutItem on its one table.
 - AWS CloudFormation: one 76-line template creates the API, function, table and role. One command deploys it and delete-stack removes everything.
 - Amazon CloudWatch: Lambda logs, plus one structured JSON line per plan (route length, options scored, cache hits, latency).
@@ -80,10 +83,10 @@ We sent the same request twice, Agra → Kanpur (280 km). The first, on a road n
 
 AWS OPEN SOURCE
 - AWS SAM (Serverless Application Model): the template uses the SAM transform (AWS::Serverless::Function, AWS::Serverless::HttpApi), so the API, its routes, throttling and the IAM policy take a few lines each.
-- AWS SDK for JavaScript v3 (@aws-sdk/client-dynamodb, @aws-sdk/lib-dynamodb): the Lambda's cache client, with short timeouts so a slow table never holds up a plan. It is the SDK built into the Node.js 22 runtime, so there is nothing to bundle.
+- AWS SDK for JavaScript v3 (@aws-sdk/client-dynamodb, @aws-sdk/lib-dynamodb): the Lambda's cache client, with short timeouts so a slow table never holds up a plan. It is built into the Node.js 22 runtime, so there is nothing to bundle.
 - AWS CLI v2: packages and deploys the whole stack with one script, scripts/deploy.sh.
 
-Everything is pay-per-request, with no servers and almost no idle cost; throttling and on-demand billing keep it safely within our student credits.
+Everything is pay-per-request, with no servers and almost no idle cost; throttling and on-demand billing keep it well within our student credits.
 ```
 
 ## Feedback: what could be better
