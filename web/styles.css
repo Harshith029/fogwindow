@@ -369,6 +369,47 @@ select.input option { background-color: #0b0f17; color: var(--text); }
 .checks-line.is-warn { color: var(--led); }
 .checks-alt { margin: 0; font-size: 15px; line-height: 1.55; color: var(--text-2); }
 .checks-alt strong { color: var(--more); font-weight: 600; }
+/* Two starts with equal weight: same size, same type, one accent each; neither is badged as the answer. */
+.verdict[data-tone="choice"] { --tone: var(--mist); }
+.decision { margin-top: clamp(18px, 2.4vw, 28px); }
+.choices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin-top: clamp(18px, 2.4vw, 26px); }
+@media (max-width: 640px) { .choices { grid-template-columns: minmax(0, 1fr); } }
+.choice {
+  --accent: var(--go);
+  display: flex; flex-direction: column; gap: 12px; min-width: 0; padding: clamp(16px, 2vw, 22px);
+  border: 1px solid var(--line-strong); border-radius: 18px; background: rgba(255, 255, 255, 0.03);
+}
+.choice.is-time { --accent: var(--more); }
+.choice.is-viewing { border-color: rgba(255, 178, 36, 0.6); }
+.choice.is-viewing .badge-viewing { visibility: visible; }
+.choice-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.choice-label { margin: 0; font: 600 12.5px/1.25 var(--font-mono); letter-spacing: 0.14em; text-transform: uppercase; color: var(--accent); }
+.choice-time {
+  display: flex; align-items: baseline; margin: 0; white-space: nowrap;
+  font-family: var(--font-dot); font-weight: 800; font-size: clamp(46px, 5.6vw, 74px); line-height: 0.92; color: var(--accent);
+  text-shadow: 0 0 16px color-mix(in srgb, var(--accent) 50%, transparent), 0 0 50px color-mix(in srgb, var(--accent) 22%, transparent);
+}
+.choice-period { font-size: 0.34em; font-weight: 900; white-space: pre; }
+.choice-day { margin: -2px 0 0; font: 500 13px/1 var(--font-mono); color: var(--text-2); }
+.choice-rows { display: grid; gap: 1px; margin: 0; overflow: hidden; border: 1px solid var(--line); border-radius: 12px; background: var(--line); }
+.choice-rows div { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 10px 12px; background: var(--bg-raised); }
+.choice-rows dt { font: 500 11.5px/1.2 var(--font-mono); letter-spacing: 0.1em; text-transform: uppercase; color: var(--text-3); }
+.choice-rows dd { margin: 0; font-size: 17px; font-weight: 600; text-align: right; font-variant-numeric: tabular-nums; }
+.choice-rows dd small { display: block; margin-top: 2px; font-size: 12.5px; font-weight: 500; color: var(--text-2); }
+.choice-checks { display: grid; gap: 8px; margin: 0; }
+.segments { display: flex; gap: 4px; }
+/* Filled meets the deadline, hollow misses it, dashed has no forecast: told apart without colour. */
+.seg { width: 18px; height: 10px; border: 1.5px solid var(--accent); border-radius: 3px; }
+.seg.is-on { background: var(--accent); }
+.seg.is-late { opacity: 0.6; }
+.seg.is-unknown { border-style: dashed; border-color: var(--text-3); }
+.choice-count { font-size: 15px; font-weight: 600; line-height: 1.4; }
+.choice-end { display: grid; justify-items: start; gap: 10px; margin-top: auto; }
+.choice-note { margin: 0; font-size: 14.5px; line-height: 1.5; color: var(--text-2); }
+.choice-btn { min-height: 44px; }
+.tradeoff { max-width: 46em; margin: 18px 0 0; font-size: 16px; line-height: 1.55; text-wrap: pretty; }
+.choice-foot { margin: 8px 0 0; font-size: 13.5px; line-height: 1.5; color: var(--text-3); }
+
 .link-note {
   margin: 0; padding: 12px 16px; border: 1px solid rgba(147, 168, 255, 0.4); border-radius: 14px;
   background: rgba(147, 168, 255, 0.08); font-size: 15px;

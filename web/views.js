@@ -4,12 +4,12 @@
  */
 import {
   LEVELS, clockParts, el, etaMinute, fmtDay, fmtDuration, fmtEta, fmtEtaOn, fmtEtaRange, fmtKm, fmtTime,
-} from './dom.js?v=9';
+} from './dom.js?v=10';
 import {
   arrivalShift, arrivalText, byDeadline, checksSummary, crossesMidnight, deadlineStatus, explainChoice, fogSaving, gapMessage, isNegligible,
   kmChange, longestDense, marginOption, namesFor, nightNote, percentLess, placeName, planOnTime, practicalTrade,
   recommendedTrip, shiftText, spareClause, stabilityFor, tripAt,
-} from './model.js?v=9';
+} from './model.js?v=10';
 
 export const UNKNOWN_STYLE = Object.freeze({ label: 'No forecast', color: '#8a93a6' });
 const levelLabel = (level) => (level == null ? UNKNOWN_STYLE.label : LEVELS[level]?.label ?? UNKNOWN_STYLE.label);
@@ -135,6 +135,134 @@ function moveVerdict(plan, drive, at) {
   };
 }
 
+// ---------- two starts, side by side ----------
+
+/** One start's what-if results as counts, never chances; null when it has no checks of its own. */
+function choiceChecks(plan, trip) {
+  const s = stabilityFor(plan, trip.depart);
+  if (!s) return null;
+  const n = s.meeting;
+  let text = `${n} of ${s.tested} tested scenarios ${n === 1 ? 'meets' : 'meet'} your deadline`;
+  if (n === s.tested) text = `All ${s.tested} tested scenarios meet your deadline`;
+  else if (n === 0) text = `None of the ${s.tested} tested scenarios meets your deadline`;
+  if (s.incomplete) text += `; the forecast covers only ${s.completeCount} of them`;
+  const marks = s.scenarios.map((x) => (!x.complete ? 'unknown' : x.meetsDeadline === true ? 'on' : 'late'));
+  return { text, marks };
+}
+
+/** How the least foggy start compares with your own plan. */
+function leadNote(p, lead, at) {
+  if (lead.depart === p.depart) return 'Your original start';
+  if (!p.complete) return null;
+  const c = kmChange(p.denseKm, lead.denseKm);
+  if (c.kind === 'down') return `${c.km} km less dense fog than your ${at(p.depart)} plan`;
+  if (c.kind === 'up') return `${c.km} km more dense fog than your ${at(p.depart)} plan`;
+  return `Same dense fog as your ${at(p.depart)} plan`;
+}
+
+/** The trade between the two starts, in one sentence, from their own numbers. */
+function tradeoffText(lead, alt, deadline, extraMin) {
+  const shift = Math.round((alt.depart - lead.depart) / 60);
+  const extra = fmtDuration(extraMin);
+  const buffer = deadline.bufferMin ? ` on top of your ${deadline.bufferMin} min buffer` : '';
+  const start = shift < 0
+    ? `Leaving ${fmtDuration(-shift)} earlier gives you ${extra} more to spare${buffer}`
+    : `Leaving ${fmtDuration(shift)} later still gets you there ${extra} sooner, so ${extra} more to spare${buffer}`;
+  const dense = kmChange(lead.denseKm, alt.denseKm);
+  const any = kmChange(lead.allFogKm, alt.allFogKm);
+  let fog = 'with about the same fog';
+  if (dense.kind === 'up') fog = `with about ${dense.km} km more dense fog`;
+  else if (dense.kind === 'down') fog = `and ${dense.km} km less dense fog`;
+  else if (any.kind === 'up') fog = `with the same dense fog but about ${any.km} km more fog overall`;
+  else if (any.kind === 'down') fog = `with the same dense fog and ${any.km} km less fog overall`;
+  return `${start}, ${fog}.`;
+}
+
+/**
+ * The least foggy start in time and the API's start with more time to spare, both on time in the
+ * base forecast, for the page to show with equal weight. Null unless both are real and distinct.
+ */
+function decisionModel(plan, option, at) {
+  const lead = option?.lead;
+  const alt = option?.trip;
+  if (!plan.deadline || !lead || !alt || lead.depart === alt.depart) return null;
+  if (!lead.complete || !alt.complete || lead.meetsDeadline !== true || alt.meetsDeadline !== true) return null;
+  const [leadChecks, altChecks] = [choiceChecks(plan, lead), choiceChecks(plan, alt)];
+  if (!leadChecks || !altChecks) return null;
+  const p = plan.planned;
+  const { bufferMin } = plan.deadline;
+  const same = fmtKm(lead.denseKm) === fmtKm(alt.denseKm);
+  const altNote = `${fmtDuration(option.extraMin)} more to spare than ${at(lead.depart)}`;
+  return {
+    at,
+    bufferMin,
+    goal: `your ${at(plan.deadline.arriveByTs)} deadline${bufferMin ? ` with the ${bufferMin} min buffer` : ''}`,
+    tradeoff: tradeoffText(lead, alt, plan.deadline, option.extraMin),
+    options: [
+      { key: 'fog', label: same ? 'Least fog on time' : 'Less dense fog', trip: lead, checks: leadChecks, note: leadNote(p, lead, at) },
+      { key: 'time', label: 'More time to spare', trip: alt, checks: altChecks, note: alt.depart === p.depart ? `Your original start · ${altNote}` : altNote },
+    ],
+  };
+}
+
+/** Swaps the single headline answer for the two starts when both are worth weighing. */
+function withChoice(plan, v, at) {
+  const choice = decisionModel(plan, v.margin, at);
+  if (!choice) return v;
+  const p = plan.planned;
+  const past = p.complete ? '' : `Your ${at(p.depart)} plan runs past the forecast. `;
+  const headline = 'Less fog or more time to spare?';
+  const [a, b] = choice.options;
+  return {
+    ...v,
+    tone: 'choice',
+    sign: ['PICK YOUR START', 'green'],
+    headline,
+    detail: `${past}Both departures meet ${choice.goal} in the base forecast. Here's how they perform if conditions change.`,
+    saving: null,
+    stats: [],
+    choice,
+    announce: `${headline} ${a.label}: leave ${at(a.trip.depart)}. ${b.label}: leave ${at(b.trip.depart)}.`,
+  };
+}
+
+const spareText = (slackMin) => (slackMin === 0 ? 'None' : fmtDuration(slackMin));
+
+function choiceCard(o, d, onShow) {
+  const { clock, period } = clockParts(o.trip.depart);
+  const button = viewButton(o.trip, onShow);
+  button.classList.add('choice-btn');
+  const row = (k, v, more) => el('div', {}, el('dt', { text: k }), el('dd', {}, v, more ? el('small', { text: more }) : null));
+  return el('section', { class: `choice is-${o.key}`, 'data-depart': o.trip.depart, 'aria-label': `${o.label}: leave ${d.at(o.trip.depart)}` },
+    el('header', { class: 'choice-head' },
+      el('h3', { class: 'choice-label', text: o.label }),
+      el('span', { class: 'badge badge-viewing', text: 'Viewing' })),
+    el('p', { class: 'choice-time' }, el('span', { text: clock }), el('span', { class: 'choice-period', text: ` ${period}` })),
+    el('p', { class: 'choice-day', text: fmtDay(o.trip.depart) }),
+    el('dl', { class: 'choice-rows' },
+      row('Arrive', d.at(o.trip.arrive)),
+      row('Dense fog', fmtKm(o.trip.denseKm)),
+      row('To spare', spareText(o.trip.slackMin), d.bufferMin ? `beyond your ${d.bufferMin} min buffer` : null)),
+    el('p', { class: 'choice-checks' },
+      el('span', { class: 'segments', 'aria-hidden': 'true' }, o.checks.marks.map((m) => el('span', { class: `seg is-${m}` }))),
+      el('span', { class: 'choice-count', text: o.checks.text })),
+    el('div', { class: 'choice-end' },
+      o.note ? el('p', { class: 'choice-note', text: o.note }) : null,
+      button));
+}
+
+/** The two starts with equal weight, the trade between them and what the counts mean. */
+export function decisionBlock(v, onShow) {
+  const d = v.choice;
+  return el('div', { class: 'decision' },
+    el('h2', { class: 'headline', id: 'verdict-title', text: v.headline }),
+    el('p', { class: 'detail', text: v.detail }),
+    el('div', { class: 'choices' }, d.options.map((o) => choiceCard(o, d, onShow))),
+    el('p', { class: 'tradeoff', text: d.tradeoff }),
+    v.note ? el('p', { class: 'detail-note', text: v.note }) : null,
+    el('p', { class: 'choice-foot', text: 'These are tested scenarios, not probabilities. Actual road conditions can differ.' }));
+}
+
 /** The headline answer, picked from the numbers. */
 export function verdictModel(plan) {
   const p = plan.planned;
@@ -165,14 +293,14 @@ export function verdictModel(plan) {
   const marginUnknown = plan.margin?.status === 'incomplete' && stabilityFor(plan, drive.depart)?.incomplete === false;
   const known = { ...base, note, marginUnknown };
   if (!p.complete) {
-    return {
+    return withChoice(plan, {
       ...known, tone: 'go', label: 'Leave at', sign: [leaveSign(drive.depart), 'green'], stats: tripStats(plan, drive),
       headline: `Leave at ${at(drive.depart)}. Your ${at(p.depart)} plan runs past the forecast.`,
       detail: `Of the start times with a full forecast, this one meets the least fog. You arrive at ${at(drive.arrive)}${spareClause(drive, plan.deadline)}.`,
-    };
+    }, at);
   }
   const answer = drive.depart === p.depart ? keepPlanVerdict(plan, at) : moveVerdict(plan, drive, at);
-  return { ...known, gap: null, ...answer };
+  return withChoice(plan, { ...known, gap: null, ...answer }, at);
 }
 
 export function answerBlock(v) {
@@ -288,6 +416,8 @@ export function renderCompare(box, plan, onShow) {
     return;
   }
   const at = (ts) => fmtEtaOn(ts, plan.planned.depart);
+  // With two starts weighed side by side above, no card is badged as the one answer.
+  const weighed = Boolean(marginOption(plan));
   box.replaceChildren(...cards.map(({ titles, trip, recommended }) => {
     const late = plan.deadline && trip.meetsDeadline === false;
     const note = tradeNote(plan, trip);
@@ -300,7 +430,7 @@ export function renderCompare(box, plan, onShow) {
       el('p', { class: 'option-title', text: titles.join(' · ') }),
       // The row is always there, so a card never changes size when it becomes the one on view.
       el('p', { class: 'option-badges' },
-        recommended ? el('span', { class: 'badge', text: 'Recommended' }) : null,
+        recommended && !weighed ? el('span', { class: 'badge', text: 'Recommended' }) : null,
         el('span', { class: 'badge badge-viewing', text: 'Viewing' }))),
     el('p', { class: 'option-times' },
       el('span', { class: 'option-depart', text: at(trip.depart) }),
@@ -316,7 +446,7 @@ export function renderCompare(box, plan, onShow) {
 
 /** Marks the start on view, on its card and on every button that opens it. Rebuilds nothing. */
 export function markViewing(root, trip) {
-  for (const card of root.querySelectorAll('.option')) card.classList.toggle('is-viewing', Number(card.dataset.depart) === trip.depart);
+  for (const card of root.querySelectorAll('.option, .choice')) card.classList.toggle('is-viewing', Number(card.dataset.depart) === trip.depart);
   for (const button of root.querySelectorAll('[data-view]')) button.setAttribute('aria-pressed', String(Number(button.dataset.view) === trip.depart));
 }
 

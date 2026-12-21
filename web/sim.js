@@ -2,8 +2,8 @@
  * Departure simulator: the LED bar strip and a range slider over the same start times, kept in
  * sync. Moving either only re-uses data already in memory; nothing here touches the network.
  */
-import { el, fmtClock, fmtDuration, fmtKm, fmtTimeOn, fmtWhen } from './dom.js?v=9';
-import { arrivalText, deadlineStatus, namedStarts, namesFor, recommendedTrip, stabilityFor } from './model.js?v=9';
+import { el, fmtClock, fmtDuration, fmtKm, fmtTimeOn, fmtWhen } from './dom.js?v=10';
+import { arrivalText, deadlineStatus, namedStarts, namesFor, recommendedTrip, stabilityFor } from './model.js?v=10';
 
 /** Tags above the bars. "Least fog overall" has none: the key under the slider names it. */
 const TAGS = Object.freeze({ plan: 'PLAN', best: 'BEST', early: 'EARLY', margin: 'MORE' });

@@ -2,17 +2,17 @@
  * FogWindow web app: the planner form, the request lifecycle and the result page.
  * Plain ES modules, no build step. API data only ever reaches the page as text.
  */
-import { $, REPLAY_DATE, el, fmtDate, fmtShortDay, fmtTime, fmtTimeOn, istDate, prefersReducedMotion } from './dom.js?v=9';
-import { LedSign, countUp, initReveals, initSpotlight, reveal, whenVisible } from './fx.js?v=9';
-import { TRIP_STYLES, animateFogChart, drawFogChart, redrawFogChart, resetFogChartCache, stopFogChart } from './chart.js?v=9';
-import { createRouteMap } from './map.js?v=9';
-import { BUFFERS, MAX_FLEX_HOURS, normalizePlan, shareText, tripAt } from './model.js?v=9';
-import { dayFor, linkProblem, openingDrive, parseStamp, planUrl, readFragment } from './link.js?v=9';
-import { createSimulator } from './sim.js?v=9';
+import { $, REPLAY_DATE, el, fmtDate, fmtShortDay, fmtTime, fmtTimeOn, istDate, prefersReducedMotion } from './dom.js?v=10';
+import { LedSign, countUp, initReveals, initSpotlight, reveal, whenVisible } from './fx.js?v=10';
+import { TRIP_STYLES, animateFogChart, drawFogChart, redrawFogChart, resetFogChartCache, stopFogChart } from './chart.js?v=10';
+import { createRouteMap } from './map.js?v=10';
+import { BUFFERS, MAX_FLEX_HOURS, normalizePlan, shareText, tripAt } from './model.js?v=10';
+import { dayFor, linkProblem, openingDrive, parseStamp, planUrl, readFragment } from './link.js?v=10';
+import { createSimulator } from './sim.js?v=10';
 import {
-  answerBlock, checksBlock, legendKeys, markViewing, renderCompare, renderDriveHead, renderRobustness, renderTimeline, renderWhy,
+  answerBlock, checksBlock, decisionBlock, legendKeys, markViewing, renderCompare, renderDriveHead, renderRobustness, renderTimeline, renderWhy,
   statsList, verdictModel,
-} from './views.js?v=9';
+} from './views.js?v=10';
 
 const API_BASE = String(window.FOGWINDOW_API || '').replace(/\/$/, '');
 /** Everything the form holds, at its starting value. An archived example restores all of it. */
@@ -373,7 +373,8 @@ function renderVerdict(plan, v) {
   box.replaceChildren(...[
     el('div', { class: 'verdict-top' }, sourceTag(plan),
       el('span', { class: 'route-line', text: `${plan.from.name} → ${plan.to.name} · ${Math.round(plan.route.distanceKm)} km` }), deadline),
-    el('div', { class: 'verdict-main' }, answerBlock(v), copy),
+    // Two starts worth weighing get equal space; otherwise the single answer leads as before.
+    v.choice ? decisionBlock(v, showDrive) : el('div', { class: 'verdict-main' }, answerBlock(v), copy),
     v.stats.length ? statsList(v.stats) : null,
     shareRow(),
   ].filter(Boolean));
@@ -466,7 +467,7 @@ function render() {
   renderMap();
   renderChart();
   reveal($('#results'));
-  setStatus('done', verdict.headline);
+  setStatus('done', verdict.announce ?? verdict.headline);
   sign.show(...verdict.sign);
 }
 

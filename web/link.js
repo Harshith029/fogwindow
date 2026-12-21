@@ -6,8 +6,8 @@
  * another day once midnight passes, which is why the date travels with the link.
  * Pure functions with no DOM access, so they can be checked in Node.
  */
-import { IST_OFFSET_SECONDS, fmtClock, fmtDay, istDate } from './dom.js?v=9';
-import { BUFFERS, MAX_FLEX_HOURS, tripAt } from './model.js?v=9';
+import { IST_OFFSET_SECONDS, fmtClock, fmtDay, istDate } from './dom.js?v=10';
+import { BUFFERS, MAX_FLEX_HOURS, tripAt } from './model.js?v=10';
 
 const DAY = 86400;
 const TIME_PATTERN = /^([01]\d|2[0-3]):([0-5]\d)$/;

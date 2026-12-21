@@ -133,17 +133,68 @@ const focused = (page) => page.evaluate(() => document.activeElement?.id || docu
 
 async function answer(browser) {
   const { context, page, seen } = await openPlan(browser);
+  const data = await api({});
+  const tripAt = (ts) => data.candidates.find((c) => c.depart === ts);
+  const [lead, alt] = [tripAt(data.recommendations.withinDeadline), tripAt(data.recommendations.moreMargin)];
+  const meets = (t) => data.stability[String(t.depart)].scenarios.filter((s) => s.meetsDeadline).length;
   const verdict = await page.evaluate(() => document.querySelector('#verdict').innerText.replace(/\s+/g, ' '));
   for (const line of [
-    'Leave at 7:30 am instead of 5:00 am.',
-    'You reach Lucknow at 2:46 pm, 1 h 12 min later than planned, with 14 min to spare.',
-    'Only 2 of 7 tested scenarios meet your 3:00 pm deadline.',
-    'More time to spare: leaving at 7:00 am arrives on time in 5 of 7, but meets 20 km more dense fog (152 km against 132 km).',
+    'Less fog or more time to spare?',
+    'Both departures meet your 3:00 pm deadline in the base forecast.',
+    `Leaving 30 min earlier gives you ${alt.slackMin - lead.slackMin} min more to spare, with about ${Math.round(alt.denseKm) - Math.round(lead.denseKm)} km more dense fog.`,
+    '122 km less dense fog than your 5:00 am plan',
+    'These are tested scenarios, not probabilities.',
   ]) check(verdict.includes(line), `answer: "${line}"`);
-  check(await page.waitForFunction(() => document.querySelector('.saving').innerText.replace(/\s+/g, ' ').includes('122 km less dense fog than your plan')).then(() => true, () => false), 'answer: 122 km less dense fog');
+  check(!verdict.includes('instead of') && !(await page.$('#verdict .saving')) && !(await page.$('#verdict .stats')) && !(await page.$('#verdict .answer-time')),
+    'answer: no single headline, saving line or one-sided stats when two starts are weighed');
+  // Both starts, read back from the page and compared with the API's own numbers.
+  const panels = await page.$$eval('#verdict .choice', (n) => n.map((c) => {
+    const time = c.querySelector('.choice-time');
+    const css = getComputedStyle(time);
+    return {
+      depart: Number(c.dataset.depart), label: c.querySelector('.choice-label').textContent, time: time.textContent.replace(/\s+/g, ' ').trim(),
+      rows: Object.fromEntries([...c.querySelectorAll('.choice-rows div')].map((d) => [d.querySelector('dt').textContent, d.querySelector('dd').textContent])),
+      count: c.querySelector('.choice-count').textContent, on: c.querySelectorAll('.seg.is-on').length, segs: c.querySelectorAll('.seg').length,
+      button: c.querySelector('[data-view]').textContent, size: css.fontSize, weight: css.fontWeight, width: Math.round(c.getBoundingClientRect().width),
+      hidden: [...c.querySelectorAll('*')].some((e) => e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).overflow === 'hidden'),
+    };
+  }));
+  check(panels.length === 2 && panels[0].depart === lead.depart && panels[1].depart === alt.depart, `answer: two starts, ${clock(lead.depart)} and ${clock(alt.depart)} (${panels.map((p) => p.depart).join()})`);
+  for (const [panel, trip, label] of [[panels[0], lead, 'Less dense fog'], [panels[1], alt, 'More time to spare']]) {
+    if (!panel) continue;
+    const want = {
+      label: panel.label === label,
+      depart: panel.time.toLowerCase() === clock(trip.depart).toLowerCase(),
+      arrive: panel.rows.Arrive === clock(up(trip.arrive)),
+      dense: panel.rows['Dense fog'] === `${Math.round(trip.denseKm)} km`,
+      spare: panel.rows['To spare'] === `${trip.slackMin} min`,
+      count: panel.count === `${meets(trip)} of 7 tested scenarios ${meets(trip) === 1 ? 'meets' : 'meet'} your deadline` && panel.on === meets(trip) && panel.segs === 7,
+      button: panel.button === `View ${clock(trip.depart)} drive`,
+      clipped: !panel.hidden,
+    };
+    const bad = Object.keys(want).filter((k) => !want[k]);
+    check(!bad.length, `answer: ${label} panel shows ${clock(trip.depart)}'s own numbers ${bad.join(',')} ${JSON.stringify(panel)}`);
+  }
+  check(panels.length === 2 && panels[0].size === panels[1].size && panels[0].weight === panels[1].weight && Math.abs(panels[0].width - panels[1].width) <= 1,
+    `answer: both starts get the same size and weight (${panels.map((p) => `${p.size}/${p.weight}/${p.width}`).join(' vs ')})`);
+  // Either button opens its own drive, the one on view still reveals, and nothing is fetched again.
+  for (const [n, trip] of [[2, alt], [1, lead], [1, lead]]) {
+    await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+    await page.click(`#verdict .choice:nth-child(${n}) [data-view]`);
+    await shown(page);
+    const v = await readView(page);
+    const marks = await page.evaluate(() => ({
+      viewing: [...document.querySelectorAll('.choice.is-viewing')].map((c) => c.dataset.depart).join(),
+      pressed: [...document.querySelectorAll('.choice [data-view][aria-pressed="true"]')].map((b) => b.dataset.view).join(),
+    }));
+    check(v.title === `Leave ${clock(trip.depart)}, arrive ${clock(up(trip.arrive))}` && marks.viewing === String(trip.depart) && marks.pressed === String(trip.depart)
+      && (await focused(page)) === 'drive-title' && v.slider === data.candidates.indexOf(trip), `answer: the ${clock(trip.depart)} button opens that drive (${v.title}, ${JSON.stringify(marks)})`);
+  }
+  check(seen.requests.length === 1, `answer: choosing a start sends no extra API request (${seen.requests.length})`);
+  check((await page.$$eval('[id]', (n) => n.map((e) => e.id))).every((id, i, all) => all.indexOf(id) === i), 'answer: no duplicate element IDs');
   const titles = await page.$$eval('.option .option-title', (n) => n.map((t) => t.textContent));
   check(titles.join('|') === 'Your plan|Least fog before your deadline|More time to spare|Least fog overall', `answer: four cards (${titles.join('|')})`);
-  check(!/probab|chance|guarantee|safest|safer|100%/i.test(await page.evaluate(() => document.querySelector('#result-body').innerText.replace('not probabilities', ''))), 'answer: no safety or probability claims');
+  check(!/probab|chance|guarantee|safest|safer|100%/i.test(await page.evaluate(() => document.querySelector('#result-body').innerText.replace(/not probabilities/g, ''))), 'answer: no safety or probability claims');
   await clean(page, seen, 'answer');
   await page.screenshot({ path: path.join(OUT, 'answer.png') });
   await context.close();
@@ -216,7 +267,7 @@ async function cards(browser) {
     await settle(page);
     check((await focused(page)) === 'drive-title' && (await readView(page)).title.includes(clock(ids[2])), `cards ${reducedMotion}: Enter works like a click`);
     await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
-    await page.click('#verdict [data-view]');
+    await page.click('#verdict .choice.is-time [data-view]');
     await settle(page);
     check((await readView(page)).title.includes('7:00 am'), `cards ${reducedMotion}: the verdict's alternative opens too`);
     check(seen.requests.length === 1, `cards ${reducedMotion}: no extra API requests`);
@@ -403,6 +454,13 @@ async function edges(browser) {
     const { context, page, seen } = await openPlan(browser, over);
     const text = (await page.innerText('#verdict')).replace(/\s+/g, ' ');
     check(text.includes(has) && !text.includes(hasNot), `edges: ${name} ("${has}")${text.includes(has) ? '' : ` got "${text.slice(0, 400)}"`}`);
+    // Two starts side by side only when the API offers a distinct start with more time to spare.
+    const data = await api(over);
+    const r = data.recommendations ?? {};
+    const shownStarts = await page.$$eval('#verdict .choice', (n) => n.map((c) => Number(c.dataset.depart)).join());
+    const offered = text.includes('Less fog or more time to spare?');
+    check(offered ? shownStarts === `${r.withinDeadline},${r.moreMargin}` : shownStarts === '',
+      `edges: ${name}, ${offered ? 'both starts side by side' : 'the single answer'} (${shownStarts || 'none'})`);
     if (name === 'impossible deadline') {
       const titles = await page.$$eval('.option-title', (n) => n.map((t) => t.textContent).join('|'));
       const v = await readView(page);
@@ -448,7 +506,8 @@ async function edges(browser) {
   await view.page.fill('#from', 'Delhi');
   await view.page.route('**/api/plan?**', (route) => route.abort());
   await view.page.click('#go');
-  await view.page.waitForFunction(() => document.querySelector('#status').textContent.includes('Could not reach'));
+  // Polled from here: Playwright's in-page polling uses eval, which the page's CSP rightly blocks.
+  for (let i = 0; i < 100 && !(await view.page.textContent('#status')).includes('Could not reach'); i += 1) await view.page.waitForTimeout(100);
   await view.page.unroute('**/api/plan?**');
   await view.page.click('#retry');
   await waitForPlan(view.page);

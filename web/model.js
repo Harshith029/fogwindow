@@ -5,7 +5,7 @@
  */
 import {
   IST_OFFSET_SECONDS, etaMinute, fmtClock, fmtDate, fmtDay, fmtDuration, fmtEtaOn, fmtEtaRange, fmtKm, fmtTime, istDate,
-} from './dom.js?v=9';
+} from './dom.js?v=10';
 
 export const SHALLOW = 1;
 export const MODERATE = 2;
