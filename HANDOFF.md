@@ -1,6 +1,6 @@
 # HANDOFF: FogWindow (Winter Hacks 2026)
 
-_Last updated: 21 Dec 2026, ~06:30 IST. The form was submitted on 20 Dec; edits to that same entry close at **10:00 IST on 21 Dec 2026**._
+_Last updated: 21 Dec 2026, ~08:25 IST. The form was submitted on 20 Dec; edits to that same entry close at **10:00 IST on 21 Dec 2026**._
 
 ## What this is
 
@@ -17,13 +17,15 @@ _Last updated: 21 Dec 2026, ~06:30 IST. The form was submitted on 20 Dec; edits 
 | Input validation (`validate.mjs`) | Done, 3 tests; `flex` now accepts plain digits only |
 | Lambda handler (`index.mjs`) | Done, 7 handler tests (CSP, static types, path traversal, health, 400/502/500) |
 | Engine upgrade (21 Dec, commit `ae7fef5` and fixes after it) | Arrive-by time with buffer, fog km by level, a per-stretch fog timeline, 7 what-if checks, check-point km scaled to the road distance. Ranking: dense km, exposure, closeness to the plan, earlier arrival, earlier departure |
-| All tests | `cd backend && npm test`: **79/79 pass** (21 Dec, 06:13 IST), no network needed |
+| Decision upgrade (21 Dec, 08:10 IST) | What-ifs for **every** start (`scenarios.mjs`), a "more time to spare" alternative (`margin.mjs`: on time in at least 5 of 7, more than the recommendation, at least 10 more minutes in hand), cards that open the exact drive, links that keep the date and the selected start in the URL fragment (`web/link.js`), one rounding rule for arrivals (always up to the next minute), slider labels that never overlap |
+| All tests | `cd backend && npm test`: **115/115 pass**, no network needed (engine, 4,000 random forecasts, and the web model and links). `node scripts/browser-flows.cjs`: **304/304 pass** offline: every start, card, link and archived example, 11 widths, reduced motion |
 | Web app redesign | Done: LED dot-matrix design (Doto, Geist, Geist Mono), ES modules (`app/dom/fx/chart/map.js`), no inline code |
 | Security headers | Strict CSP (no `unsafe-inline`), HSTS, permissions policy, nosniff; checked live with zero console violations |
-| AWS deployment | **Live**, last redeployed 05:41 IST on 21 Dec (commit `6384356`, assets `?v=8`). `node scripts/browser-check.cjs` passed 82/82 against the live site after that deploy |
+| AWS deployment | **Live: the decision upgrade**, deployed 08:12 IST on 21 Dec (commit `070d677`, assets `?v=9`). All 12 page files served live equal the ones in `web/`. On the live site `browser-check.cjs` passed 106/106, and the answer, eight-route, slider and shared-link flows passed 91/91. No errors in the function's log since the release; the same cached replay took a median 43 ms (10 requests) against 55 ms before the release (61) |
 | Evaluation | `docs/EVALUATION.md`: 8 routes × 10 archived winter mornings, 2,000 departures. The pick cut dense-fog km by 98% against the planned start (6,222 → 126 km), arriving a median 2 h 51 min later. Archived model data, not observed fog |
-| Checked in a browser | Desktop 1280, tablet 700 and phone 375 widths: no horizontal overflow, fonts and map load. The video script's steps were run on the live site and work |
-| Frontend review (ecc code-reviewer, 23:20 IST) | **APPROVE**, no critical or high findings. Four low findings fixed, verified in the browser and deployed: a hand-edited link with an unsupported `flex` no longer fails (the form keeps its value); a superseded request can no longer flash a false error; a new plan stops an older chart animation; the strip centres the chosen bar. Left as is: focus stays on the button after a plan (the result is announced in the live region), and the map can be dragged on phones (not tested on a device) |
+| Checked in a browser | Live site at 11 widths from 320 to 1440 px, normal and reduced motion: no sideways scrolling, no console errors, fonts and map load. Known and cosmetic: on phones the hourly bars are a little wider than the half-hour ones, because their time label widens them (`.bar` in `web/styles.css`). The previous release has it too |
+| Review of the decision upgrade (ecc code-reviewer, 21 Dec) | No critical or high findings. Both medium findings fixed and tested: a drive with part of its forecast missing now says "arrival unknown" instead of a guess, and a link with an unsupported buffer, flexibility or day is refused with a message instead of being planned with other values |
+| Earlier frontend review (20 Dec, 23:20 IST) | **APPROVE**, no critical or high findings. Four low findings fixed, verified in the browser and deployed: a hand-edited link with an unsupported `flex` no longer fails (the form keeps its value); a superseded request can no longer flash a false error; a new plan stops an older chart animation; the strip centres the chosen bar. Left as is: focus stays on the button after a plan (the result is announced in the live region), and the map can be dragged on phones (not tested on a device) |
 | GitHub repo | **Pushed**, `main` is current |
 | Demo video | **New 2:45 cut rendered**, kept out of Git: `C:\Users\harsh\fogwindow-video\out\fogwindow-v2.mp4`. Script and the source of every number: `docs/DEMO_SCRIPT.md`. **Not uploaded yet**: the submitted form still links the older video |
 | Form submission | **Submitted on 20 Dec.** Updated text in `docs/SUBMISSION.md`. Edit the existing entry before 10:00 IST on 21 Dec; never create a second entry |
@@ -31,10 +33,10 @@ _Last updated: 21 Dec 2026, ~06:30 IST. The form was submitted on 20 Dec; edits 
 ## Do these next, in order
 
 1. **Upload the new film** `fogwindow-v2.mp4` to YouTube as Unlisted or Public (the rules ask for YouTube, under 3 minutes). Open the link in a private window, signed out, and check that it plays to the end. To re-record instead, follow `docs/DEMO_SCRIPT.md`, or paste **Prompt 2** below into another Claude account to be walked through it.
-2. **Update the existing form entry** before 10:00 IST on 21 Dec: the new video link and the text from `docs/SUBMISSION.md`. Do not create a second entry, and keep the old video online until the new link is saved and plays signed out.
+2. **Update the existing form entry** before 10:00 IST on 21 Dec: the new video link and the text from `docs/SUBMISSION.md`. Do not create a second entry, and keep the old video online until the new link is saved and plays signed out. The film shows arrivals one minute earlier than the live app (2:45 against 2:46 pm); the fog numbers match.
 3. **Student verification** on AWS Builder Center is mandatory (can be done after submitting).
 
-To redeploy after a change: `bash scripts/deploy.sh` (needs a live `aws login` session). It bundles every `web/*.html|css|js` file into the Lambda. When CSS or JS changes, bump `?v=` in `web/index.html` and in every module import (`grep -rn "?v=" web`), so browsers drop the cached copies.
+To redeploy after a change, ask the owner first, then run `bash scripts/deploy.sh 2>&1 | sed -E 's/[0-9]{12}/************/g'` (needs a live `aws login` session; the script prints the account ID, so it is masked). Check the release and roll back with the steps in `DEPLOYMENT.md`. It bundles every `web/*.html|css|js` file into the Lambda. When CSS or JS changes, bump `?v=` in `web/index.html` and in every module import (`grep -rn "?v=" web`), so browsers drop the cached copies.
 
 ## Prompt 1: read the folder and take over (copy-paste)
 
@@ -51,7 +53,8 @@ To redeploy after a change: `bash scripts/deploy.sh` (needs a live `aws login` s
 >    - `sources.mjs`: Open-Meteo and OSRM clients
 >    - `cache.mjs`: DynamoDB cache
 >    - `validate.mjs`: input validation
-> 5. `backend/test/` (79 tests)
+>    - `scenarios.mjs`, `margin.mjs`: the what-ifs, and the start with more time to spare
+> 5. `backend/test/` (115 tests)
 > 6. Frontend, `web/`:
 >    - `index.html`, `styles.css`
 >    - `app.js`: planner flow
@@ -59,6 +62,7 @@ To redeploy after a change: `bash scripts/deploy.sh` (needs a live `aws login` s
 >    - `chart.js`: canvas fog chart
 >    - `map.js`: Leaflet map
 >    - `model.js`, `views.js`, `sim.js`: verdict wording, result panels, departure slider
+>    - `link.js`: shareable links
 > 7. `template.yaml` and `scripts/deploy.sh`
 >
 > **Rules:**
@@ -70,7 +74,7 @@ To redeploy after a change: `bash scripts/deploy.sh` (needs a live `aws login` s
 > - Never create AWS resources outside `template.yaml`, and never buy anything.
 > - Use conventional commits, and write what you did into `HANDOFF.md`.
 >
-> **Your job:** help the owner finish the video and the submission (Prompt 2 below), then fix only real bugs they report.
+> **Your job:** the decision upgrade is live and verified. Help the owner finish the video and the submission (Prompt 2 below), then fix only real bugs they report. Ask before any push or deploy.
 
 ## Prompt 2: make the demo video (copy-paste)
 

@@ -47,7 +47,7 @@ DOES IT HOLD UP?
 We replayed 8 routes on 10 winter mornings (Dec 2025 to Feb 2026) through the live API: 2,000 departures. The planned start met dense fog on 53 of the 80 route-mornings, 6,222 km in all. Leaving at 9:00 still met it on 39, 1,852 km. FogWindow's pick met 126 km, 98% less than the planned start, and arrived a median 2 h 51 min later. The pick ranks dense fog first in the same forecast it is scored on, so this shows how much fog the ranking can avoid and what that costs in time, not observed fog. Method and every case: docs/EVALUATION.md in the repo.
 
 TESTED
-115 automated tests (fog maths, planning, what-ifs, data sources, input validation, the HTTP handler, the page's own numbers and links), 304 offline browser checks of every start time, card and link at 11 screen widths, and 82 browser checks against the live site at phone and desktop sizes. Strict Content Security Policy, no sign-up.
+115 automated tests (fog maths, planning, what-ifs, data sources, input validation, the HTTP handler, the page's own numbers and links), 304 offline browser checks of every start time, card and link at 11 screen widths, and 106 browser checks against the live site at phone and desktop sizes. Strict Content Security Policy, no sign-up.
 
 LIMITS
 Forecasts can be wrong and fog can form fast. Checkpoints are about 20 km apart on hourly data, and speeds in fog are planning assumptions. FogWindow is a planning aid, not a guarantee: always drive to the conditions you see.
