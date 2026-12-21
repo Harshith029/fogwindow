@@ -31,10 +31,10 @@ node scripts/browser-check.cjs https://ddb8k5861l.execute-api.ap-south-1.amazona
 
 ## Roll back
 
-Commit `f8689de` is the last release before the 21 Dec upgrade. Going back is the same deploy command, run from a checkout of that commit:
+Commit `21a71b9` serves the release before the two-start verdict (live 08:12–09:14 IST on 21 Dec, assets `?v=9`, the same page and API files as `070d677`). Commit `f8689de` is the last release before the 21 Dec upgrade. Going back is the same deploy command, run from a checkout of the chosen commit; this undoes only the two-start verdict:
 
 ```bash
-git worktree add ../fogwindow-rollback f8689de
+git worktree add ../fogwindow-rollback 21a71b9
 bash ../fogwindow-rollback/scripts/deploy.sh
 git worktree remove --force ../fogwindow-rollback
 ```
